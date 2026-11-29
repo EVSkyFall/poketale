@@ -42,7 +42,10 @@ export function createBag({ sim, battle, names, spec, wild, lang = DEFAULT_LANG 
   const side = battle.sides[0];
   const foodIds = [...counts.keys()].filter(id => Object.hasOwn(foods, id));
   const toolIds = [...counts.keys()].filter(isTool);
-  const pocketItems = pocket => (pocket.id === 'food' ? foodIds : pocket.id === 'battle' ? [...pocket.items, ...toolIds] : pocket.items);
+  // A wild battle in the Safari Zone: the Bag shows Safari Balls only, as in the games. Chat commands still throw any ball.
+  const safariOnly = !!wild && !!options.env?.safari;
+  const pocketItems = pocket => (pocket.id === 'food' ? foodIds : pocket.id === 'battle' ? [...pocket.items, ...toolIds]
+    : pocket.id === 'ball' && safariOnly ? pocket.items.filter(id => id === 'safariball') : pocket.items);
 
   const foodBySource = new Map(foodIds.map(id => [`item: ${bagItem(battle, id).name}`, id]));
   const itemName = id => (Object.hasOwn(story, id) ? story[id].name : names.item(id));

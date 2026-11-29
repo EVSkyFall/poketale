@@ -354,6 +354,7 @@ export function readStatusWindow(inner) {
     place: ['area', 'site', 'location'].map(key => (fields[key] ? wordIn(PLACE_WORDS, fields[key]) : null)).find(Boolean) ?? null,
     location: fields.location ?? null,
     site: fields.site ?? null,
+    area: fields.area ?? null,
     date: fields.date ?? null,
     money: Number.isSafeInteger(money) ? money : null,
     indoors,

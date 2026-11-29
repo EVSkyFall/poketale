@@ -61,6 +61,7 @@ import { battleNamesIn } from './names.js';
 import { say } from '../../story/screen-text.mjs';
 import { createShopCards, SHOP_ACTIONS } from './shop-card.js'; // shop cards (<pkb-shop> blocks) and their buttons
 import { shopsInText } from '../../story/shop.mjs';
+import { safariZoneAt } from '../../story/safari-zone.mjs'; // a wild battle there: Safari Balls only in the Bag
 
 const SPRITE = id => `https://play.pokemonshowdown.com/sprites/gen5/${id}.png`;
 const TRAINER = id => `https://play.pokemonshowdown.com/sprites/trainers/${id}.png`;
@@ -1259,7 +1260,7 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
     spec = start ? restartSpec(start, freshSeed()) : toEngineSpec(state, battle, { ...chatNowCtx(pass.chat, ctx), playerName, lang: currentLang(pass.chat), battleRegion: reading.battleRegion,
       wildHiddenAbility: reading.wildHiddenAbility },
       { seed: freshSeed(), formatid: rule.format, expShare: settings.expShare, eraGimmicks: settings.eraGimmicks, expRate: settings.expRate, effectItems: settings.effectItems, foeGimmicks: settings.foeGimmicks, picture: pictureOptions(key, pass.chat), player: playerOptions(persona.look),
-        status: statusIn(pass.chat.message[at]),
+        status: statusIn(pass.chat.message[at]), safariZone: safariZoneAt(pass.chat, at),
         earlierRegion: reading.battleRegion ? earlierRegion(pass.chat, at) : null, blockFirst: knownOtherBot(pass) });
     startBalls = { mine: fighters.map(ballOf), ...blockBalls(battle) };
   }

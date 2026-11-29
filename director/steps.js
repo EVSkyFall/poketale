@@ -84,7 +84,7 @@ export function createSteps({ battle, view, names, warn, bag, options, run, mode
     if (recalling) {
 
       await Promise.all([sayAlong(player && !previous.partner ? 'battle.playerComeBack' : 'battle.trainerComeBack', { trainerName, pokemonName: previous.name }),
-        view.recall(side)]);
+        view.recall(side, { ball: previous.ball })]);
     }
     if (enemyTrainerTurn) {
       if (!recalling) await view.pause?.(750);

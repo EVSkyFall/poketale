@@ -1701,7 +1701,7 @@ export const oneOfsOwned = state => {
 export const ownsExpShare = state => (state.bag?.[EXP_SHARE] ?? 0) > 0 || heldIds(state).includes(EXP_SHARE);
 
 export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, player, expShare, eraGimmicks, expRate = DEFAULT_EXP_RATE, status = null, effectItems = true, foeGimmicks = 'pokerogue',
-  earlierRegion = null, blockFirst = false } = {}) {
+  earlierRegion = null, blockFirst = false, safariZone = false } = {}) {
   if (!hatchedParty(state).length) fail('noParty');
   if (!hatchedParty(state).some(m => m.hp !== 0)) fail('allFainted');
   const { sim } = ctx;
@@ -1755,7 +1755,8 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
       ...(battle.oldTitles ? {} : { namedTitles: true }),
 
       ...(battle.oldJapanese ? {} : { namedJapanese: true }),
-      env: { night: time === 'night', cave: CAVE_BIOMES.has(place), water: WATER_BIOMES.has(place) },
+      // safari: a wild battle's Bag shows Safari Balls only (director/bag.js)
+      env: { night: time === 'night', cave: CAVE_BIOMES.has(place), water: WATER_BIOMES.has(place), ...(safariZone ? { safari: true } : {}) },
     },
     wild: !!battle.wild,
     boss: !battle.wild && !!battle.boss,

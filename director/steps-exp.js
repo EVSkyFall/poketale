@@ -164,7 +164,7 @@ export function createExpSteps({ battle, view, names, warn, ledger = createLedge
   }
 
   function summaryMon(p) {
-    return { ...iconMon(p), dexNumber: p.species.num };
+    return { ...iconMon(p), dexNumber: p.species.num, ball: p.pokeball };
   }
 
   /** View call for one handled line (steps.js dispatch table) */
@@ -286,7 +286,7 @@ export function createExpSteps({ battle, view, names, warn, ledger = createLedge
         await learned(pokemonName, names.move(move.id), true);
         continue;
       }
-      const summary = { ...mon(to), dexNumber: to.num };
+      const summary = { ...mon(to), dexNumber: to.num, ball: byUid(member.uid)?.pokeball };
       const moves = outcome.moves.map(m => learnMoveOption(battle, names, m.id, m.pp, m.maxpp, lang));
       await learnFlow({ mon: summary, moves, newMove: learnMoveOption(battle, names, move.id, pp, pp, lang), inEvolution: true,
         commit: index => { if (index !== null) outcome.moves[index] = slot; } });

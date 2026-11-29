@@ -199,3 +199,14 @@ Showdown 그림은 `play.pokemonshowdown.com/sprites/`의 ani → gen5ani → ge
 | `anims/tints.js` | PokeRogue 변환에서 색이 빠진 18개 기술의 배경 시간표 — 그림 이름·투명도·자리·색·프레임, 원본 값 그대로. `tools/build-anim-tints.mjs` 가 묶음에서 만든다. `anims/bg-engine.js` 가 원본 플레이어 규칙대로 재생한다 |
 | `anims/bg-names.js` | 빈칸이 된 배경 그림 이름 15개 기술 |
 | `anims/pack/images/` (19), `anims/pack/audio/` (101) | PokeRogue 에 없는 Z기술 그림·소리. 다음 단계(Z기술 연출)에서 쓴다 |
+
+## 볼 그림 (PokeRogue 에 없는 볼 21종)
+
+| 우리 파일 | 원본 경로 | 발췌·변경 범위 |
+|---|---|---|
+| `ball-art.js` (새 파일) | — | 새로 씀. PokeRogue `images/pb.png` 에는 볼이 6종뿐이라, 시트를 불러온 뒤 나머지 21종(프리미어볼·사파리볼 등)을 오른쪽에 덧붙여 그린다. 가장 비슷한 볼(몬스터볼·슈퍼볼·하이퍼볼)의 닫힘·여는 중·열림 프레임을 복사해 색만 바꾼다. 이 파일에는 그림을 담지 않는다 |
+| `ball-throw.js` | `src/data/pokeball.ts`(getPokeballTintColor), `src/animations.ts`(addPokeballOpenParticles) | 새로 그린 볼은 포켓몬을 물들이는 색에 `ball-art.js` 의 볼별 색을, 열림 입자에 바탕 볼의 입자를 쓴다. 잠글 때 번쩍이는 볼 그림자도 던진 볼의 그림으로 바꿨다 |
+| `scene.js` | `src/phases/switch-summon-phase.ts`(getPokeballTintColor) | 교체로 들어갈 때 물드는 색을 늘 몬스터볼 빨강이던 것에서 내보낸 볼의 색으로 바꿨다 |
+| `ui/learn-move.js` | `src/ui/handlers/summary-ui-handler.ts` | 늘 몬스터볼로 고정돼 있던 이름 옆 볼 그림을 그 포켓몬을 잡은 볼로 바꿨다 |
+
+빌드에 새로 넣은 데이터: 없음. 런타임 직접 로드 추가: 없음 (`images/pb.png` 는 원래 받던 그림).

@@ -574,7 +574,7 @@ export function renderPanel(model, { aux = null, picture = directPicture, shift 
   if (model.open && model.screen) {
 
     const fold = `<button type="button" class="${cls('x-risu-pkbp-fold', hit({ t: 'fold' }))}" aria-label="${t('panel.fold')}" title="${t('panel.fold')}">${ICON.fold}</button>`;
-    const { head, strip, body } = screenHtml(model.screen, lang, hit, { icon: ICON, img: slot => monImg(picture(slot)), gender: (g, name) => genderMark(g, lang, name), fold, statusMark: slot => statusMark(slot, lang), swipe });
+    const { head, strip, body } = screenHtml(model.screen, lang, hit, { icon: ICON, img: slot => monImg(picture(slot)), picture, gender: (g, name) => genderMark(g, lang, name), fold, statusMark: slot => statusMark(slot, lang), swipe });
     out.push(`<div class="x-risu-pkbp-board x-risu-pkbp-scr"><div class="x-risu-pkbp-hd" style="border-bottom-color:${TAB_COLOR[model.screen.tab]}">${head}</div>${strip}`
       + `<div class="x-risu-pkbp-bd">${body}</div>${model.window ? windowHtml(model.window, hit, lang) : ''}</div>`);
   } else if (model.open && model.pick) {

@@ -14,6 +14,7 @@ import { playSelect, playError } from './keys.js'; // menu sounds
 import { openMenu } from './menu.js'; // menu frame (keys, closing, tapping empty space)
 import { styledText, addGenderMark, pad2, STATUS_FRAMES, GENDER_COLORS } from './text.js';
 import { nameShowsGender } from '../gender-mark.js';
+import { ballFrame } from './bag.js'; // the ball the mon was caught in
 
 export const LEARN_MOVE_IMAGES = {
   summary_bg: 'images/ui/summary_bg.png', summary_moves: 'images/ui/summary_moves.png',
@@ -134,7 +135,7 @@ export class LearnMoveSummary {
     if (s.anims.exists(asset.key)) sprite.play(asset.key);
     c.add(sprite);
     const name = styledText(s, 6, -53, mon.name, 'SUMMARY').setOrigin(0, 0);
-    c.add([name, s.add.sprite(6, -19, 'pb', 'pb').setOrigin(0, 1),
+    c.add([name, s.add.sprite(6, -19, 'pb', ballFrame(mon.ball)).setOrigin(0, 1),
       styledText(s, 24, -17, String(mon.level), 'SUMMARY_ALT').setOrigin(0, 1)]);
 
     if (GENDER_COLORS[mon.gender] && !nameShowsGender(mon.name)) c.add(addGenderMark(s, 96, -17, mon.gender, mon.gender === 'M' ? 'SUMMARY_BLUE' : 'SUMMARY_PINK', { originY: 1 }));

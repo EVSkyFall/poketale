@@ -13,6 +13,7 @@ import { LoadError } from '../retry.js'; // image load failure
 import { foodTexture } from '../amie-art.js';
 import { pokeapiItemUrl } from '../sprites/sources.js'; // PokeAPI's item pictures (items PokeRogue has no picture of)
 import { loadItemPicture, itemPictureKey } from '../item-picture.js';
+import { hasBallArt } from '../ball-art.js'; // balls drawn onto the pb sheet
 
 // command-ui-handler.json ballCancel (view/words.js)
 const CANCEL_TEXT = 'command-ui-handler.ballCancel';
@@ -20,7 +21,7 @@ const ROWS = 6; // rows in the source ball menu (6 balls). Scrolls when exceeded
 const TAB_LEFT = 18;
 
 export const BALL_FRAMES = { pokeball: 'pb', greatball: 'gb', ultraball: 'ub', masterball: 'mb', luxuryball: 'lb' };
-export const ballFrame = id => BALL_FRAMES[id] ?? 'pb';
+export const ballFrame = id => BALL_FRAMES[id] ?? (hasBallArt(id) ? id : 'pb');
 
 const windowText = (scene, x, y, str, extra, style = 'WINDOW') => styledText(scene, x, y, str, style, extra);
 const GREY = ['#a0a0a0', '#505050'];

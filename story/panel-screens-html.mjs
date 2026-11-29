@@ -1,6 +1,7 @@
 import { esc } from './card.mjs';
 import { z } from './panel-zoom.mjs';
-import { ballFrame } from '../view/ui/bag.js';
+import { BALL_FRAMES } from '../view/ui/bag.js';
+import { pokeapiItemUrl } from '../view/sprites/sources.js';
 import { langPath } from '../view/lang-images.js';
 import { artSvg, pixelSvg } from '../view/amie-art.js';
 import { Z_ART, dmaxLevelColor, DMAX_LEVEL_EMPTY } from '../view/ui/z-art.js';
@@ -18,6 +19,7 @@ export const SHEET_FRAMES = Object.freeze({
 });
 // Drawn sizes: the sheets' pixels times these (then the panel's text scale)
 const TYPE_SCALE = 1.35, CATEGORY_SCALE = 1.35, BALL_SCALE = 1.5;
+const PA_BALL = Math.round(30 * (SHEET_FRAMES.balls.w * BALL_SCALE) / 22 * 10) / 10; // a PokeAPI ball picture drawn so its ball fills the badge
 
 const SHEET_LANGS = ['ko', 'en'];
 
@@ -73,6 +75,9 @@ export function screenCss(base) {
       + `background-size:${z(K.w * K.order.length * CATEGORY_SCALE)} ${z(K.h * CATEGORY_SCALE)};image-rendering:pixelated;vertical-align:middle;}`,
     `${C}-ball{flex:none;display:inline-block;width:${z(B.w * BALL_SCALE)};height:${z(B.h * BALL_SCALE)};margin-right:4px;background:url("${base}images/pb.png") no-repeat;`
       + `background-size:${z(B.w * BALL_SCALE)} ${z(B.sheetH * BALL_SCALE)};image-rendering:pixelated;vertical-align:middle;}`,
+    // a PokeAPI ball picture (30px, the ball about 22px of it) in the same box, the ball drawn about as big
+    `${C}-ballpa{position:relative;flex:none;display:inline-block;width:${z(B.w * BALL_SCALE)};height:${z(B.h * BALL_SCALE)};margin-right:4px;overflow:hidden;vertical-align:middle;}`,
+    `${C}-ballpa img{position:absolute;left:50%;top:50%;width:${z(PA_BALL)};height:${z(PA_BALL)};max-width:none;transform:translate(-50%,-50%);image-rendering:pixelated;}`,
     // pages and the stat switch
     `${C}-seg{display:flex;margin:0 0 9px;padding:2px;border:2px solid #789db7;border-radius:9px;background:#fff;box-shadow:0 2.5px 0 #466c87;}`,
     `${C}-seg button{flex:1;padding:4px 0 3px;border:0;border-radius:6px;background:transparent;color:#5d7486;font-size:${z(13)};cursor:pointer;}`,
@@ -161,9 +166,14 @@ const categoryBadge = category => {
   const K = SHEET_FRAMES.categories, at = Math.max(0, K.order.indexOf(String(category).toLowerCase()));
   return `<span class="x-risu-pkbp-cat" style="background-position:calc(-${at * K.w * CATEGORY_SCALE}px * var(--pkbp-z)) 0" title="${esc(category)}"></span>`;
 };
-export const ballBadge = id => {
-  const B = SHEET_FRAMES.balls, y = B.y[ballFrame(id)] ?? B.y.pb;
-  return `<span class="x-risu-pkbp-ball" style="background-position:0 calc(-${y * BALL_SCALE}px * var(--pkbp-z))"></span>`;
+// A ball the PokeRogue sheet has no picture of shows PokeAPI's (the bag tab's picture of it) when the panel can give one,
+// otherwise the sheet's Poke Ball
+export const ballBadge = (id, picture = null) => {
+  const B = SHEET_FRAMES.balls, frame = Object.hasOwn(BALL_FRAMES, id) ? BALL_FRAMES[id] : null;
+  const url = frame === null && picture ? pokeapiItemUrl(id) : null;
+  const src = url ? picture({ url }) : null;
+  if (src) return `<span class="x-risu-pkbp-ballpa"><img src="${esc(src)}" alt="" loading="lazy"></span>`;
+  return `<span class="x-risu-pkbp-ball" style="background-position:0 calc(-${(B.y[frame] ?? B.y.pb) * BALL_SCALE}px * var(--pkbp-z))"></span>`;
 };
 
 export function screenHtml(view, lang, hit, helpers) {
@@ -185,7 +195,7 @@ export function screenHtml(view, lang, hit, helpers) {
       : `<button type="button" class="${hit({ t: 'scPage', page: p.id })}" aria-pressed="false">${esc(p.label)}</button>`)).join('')}</div>`);
   }
   if (view.band) out.push(`<div class="x-risu-pkbp-flow"><span class="x-risu-pkbp-flowk">${esc(view.band.step)}</span>${view.band.chips.map(c => `<span class="x-risu-pkbp-chip x-risu-pkbp-chipon">${esc(c)}</span>`).join('')}</div>`);
-  if (view.profile) out.push(profileHtml(view.profile, lang));
+  if (view.profile) out.push(profileHtml(view.profile, lang, helpers.picture));
   if (view.stats) out.push(statsHtml(view.stats, hit));
   if (view.hint) out.push(`<div class="x-risu-pkbp-lab">${esc(view.hint)}</div>`);
   if (view.list) out.push(listHtml(view.list, lang, hit));
@@ -220,9 +230,9 @@ const bondHtml = ({ band, text }) => {
     + `<div class="x-risu-pkbp-bond">${esc(text)}</div></div>`;
 };
 
-function profileHtml(profile, lang) {
+function profileHtml(profile, lang, picture) {
   const rows = profile.rows.map(r => {
-    if (r.key === 'ball') return row(r.label, `${ballBadge(r.ball)}${esc(r.text)}`);
+    if (r.key === 'ball') return row(r.label, `${ballBadge(r.ball, picture)}${esc(r.text)}`);
     if (r.key === 'tera') return row(r.label, typeBadge(r.type, lang));
     if (r.key === 'ot') return row(r.label, `<span class="x-risu-pkbp-blue">${esc(r.text)}</span>`);
     if (r.key === 'nature') {

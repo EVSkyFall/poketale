@@ -13,6 +13,7 @@ import { createImageRoute, DIRECT_ONLY } from './image-route.js'; // direct, els
 import { checkTheme, usesLegacyArt, artPalette, recolorPixels } from './ui/theme.js';
 import { langPath, langAtlasKey } from './lang-images.js'; // text images in the view's language
 import { isPlayerSide } from './positions.js';
+import { withBallArt } from './ball-art.js';
 
 export const DEFAULT_ASSET_BASE = 'https://raw.githubusercontent.com/pagefaultgames/pokerogue-assets/37789817134f881da0a038af21991ccc93a66372/';
 export const UI_IMAGES = {
@@ -37,6 +38,8 @@ export const DOUBLE_IMAGES = {
   party_bg_double: 'images/ui/party_bg_double.png',
 };
 const PR_SPECIES = { pikachu: '25', gyarados: '130' };
+// Sheets drawn onto after loading: pb gets the balls PokeRogue has no picture of (view/ball-art.js)
+const SHEET_ADDITIONS = { pb: withBallArt };
 
 export const SHOWDOWN_TIMEOUT_MS = 20000;
 
@@ -117,8 +120,9 @@ export class Assets {
     if (!this.pending.has(key)) {
       const promise = this.loadImage(this.url(path)).then(loaded => {
         this.life.check();
-        const img = palette ? recolored(loaded, palette) : loaded;
-        const atlasData = typeof atlas === 'function' ? atlas() : atlas; // an atlas given as a function is built only now (party icons: icon)
+        let img = palette ? recolored(loaded, palette) : loaded;
+        let atlasData = typeof atlas === 'function' ? atlas() : atlas; // an atlas given as a function is built only now (party icons: icon)
+        if (atlasData && SHEET_ADDITIONS[key]) ({ source: img, atlas: atlasData } = SHEET_ADDITIONS[key](img, atlasData));
         if (atlasData) this.scene.textures.addAtlas(key, img, atlasData);
         else this.scene.textures.addImage(key, img);
       }).catch(e => { this.pending.delete(key); throw e; });

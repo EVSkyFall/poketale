@@ -135,7 +135,7 @@ export class BattleScene extends Phaser.Scene {
 
     if (fromBall && player && !partner) await this.encounter?.throwFromPlayer();
 
-    const key = ballFrame(ball);
+    const key = pokemon.ballFrame = ballFrame(ball); // recall flashes the same colour
     if (fromBall) {
       const ball = this.add.sprite(player ? 36 : 248, player ? 80 : 44, 'pb', key).setOrigin(0.5, 0.625);
       this.field.add(ball);
@@ -211,10 +211,10 @@ export class BattleScene extends Phaser.Scene {
     await Promise.all([...slides, ...boxes]);
     await this.dynamax?.settleCamera();
   }
-  async recall(side) {
+  async recall(side, { ball } = {}) {
     const p = this.requireMon(side);
     await Promise.all([
-      this.info[side].hide(), this.audio.play('se/pb_rel.wav'), p.tintIn(0xd52929, 250),
+      this.info[side].hide(), this.audio.play('se/pb_rel.wav'), p.tintIn(ballTint(ball ? ballFrame(ball) : p.ballFrame ?? 'pb'), 250),
       tween(this, { targets: p.container, duration: 250, ease: 'Sine.easeIn', scale: p.getSpriteScale() * 0.5 }),
     ]);
     p.container.setVisible(false);
