@@ -1,4 +1,5 @@
 import { toID } from './mon.mjs';
+import { usable } from './usable.mjs';
 
 export const REGIONAL_FORMES = Object.freeze(new Set(['Alola', 'Galar', 'Hisui', 'Paldea']));
 
@@ -141,7 +142,7 @@ const itemOf = target => toID(ruleOf(target)?.item ?? target.evoItem);
 
 function branchesOf(dex, species) {
 	return [...species.evos, ...EXTRA_EVOS[species.id] ?? []].map(name => dex.species.get(name))
-		.filter(t => t.exists && t.isNonstandard !== 'CAP' && !ruleOf(t)?.extra);
+		.filter(t => usable(t) && !ruleOf(t)?.extra);
 }
 
 const allowed = (target, from, mon, now) => genderAllows(mon.gender, target) && (!regionOf(target, from) || regionOf(target, from) === now.region);

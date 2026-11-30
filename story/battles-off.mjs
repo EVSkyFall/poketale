@@ -1,6 +1,6 @@
 import { readStored, isRecord, isUnreadable } from './stored.mjs';
 import { failed } from './failure.mjs';
-import { importPlace, anchorAtEnd } from './import.mjs';
+import { importPlace, anchorAtEnd } from './anchor.mjs';
 
 export const BATTLES_OFF_VAR = '$pkb_battles_off';
 

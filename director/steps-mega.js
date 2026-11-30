@@ -1,19 +1,26 @@
-import { positionOf, positionAt } from './read.js';
+import { positionOf, positionAt, movePlays } from './read.js';
 import { effectText, typeNameIn } from './steps-effects.js'; // effect table + own text (own.* - Z-Moves, Ultra Burst)
 import { nameWithAffix } from './text.js';
 import { DEFAULT_LANG } from './lang.js';
 import { toID, spriteIdOf } from '../engine/mon.mjs';
 import { genHas } from '../engine/generation.mjs';
 
+export const prepareMove = (view, dex, move) => (move && movePlays(move) && view.prefetchMove
+  ? () => view.prefetchMove(dex.toID(move.kwArgs?.anim ?? move.args[1]), positionOf(move.args[0])) : null);
+
 /** Lines this module handles (steps.js dispatch table) */
 export const MEGA_KINDS = ['-terastallize', '-mega', '-primal', '-burst', '-zpower', '-zbroken'];
 
-export const specGimmicks = (spec, { champions = false, gen = null } = {}) => ({
-  teraOrb: genHas(gen, 'tera') && spec?.teraOrb !== false,
-  zRing: genHas(gen, 'z') && spec?.zRing !== false,
-  keyStone: genHas(gen, 'mega') && (champions || spec?.keyStone !== false),
-  dynamax: genHas(gen, 'dynamax') && spec?.dynamaxBand !== false && spec?.dynamaxHere !== false,
-});
+export const specGimmicks = (spec, { champions = false, gen = null } = {}) => {
+  const rows = Array.isArray(spec?.myGimmicks);
+  const mine = gimmick => (rows ? spec.myGimmicks.includes(gimmick) : genHas(gen, gimmick));
+  return {
+    teraOrb: mine('tera') && spec?.teraOrb !== false,
+    zRing: mine('z') && spec?.zRing !== false,
+    keyStone: mine('mega') && ((rows ? spec.megaFree === true : champions) || spec?.keyStone !== false),
+    dynamax: mine('dynamax') && spec?.dynamaxBand !== false && spec?.dynamaxHere !== false,
+  };
+};
 
 export function gimmickOptions(request, { teraOrb = true, zRing = true, keyStone = true } = {}, slot = 0) {
   const active = request?.active?.[slot];
@@ -145,8 +152,10 @@ export function createMegaTera({ view, warn, ledger, dex, lang = DEFAULT_LANG, a
     case '-burst': await say('own.ultraBurst', nv(a[0])); return;
 
     case '-zpower': {
-      const side = positionOf(a[0]), move = event.zMove; // the Z-Move this powers up (order.js linkZPower)
-      const cut = move && ledger.onField(a[0]) && attackingZ(move) ? view.zCutIn?.(side, dex.toID(move.kwArgs?.anim ?? move.args[1])) : null;
+      const side = positionOf(a[0]), move = event.poweredMove; // the Z-Move this powers up (order.js linkPoweredMove)
+      const onHold = prepareMove(view, dex, move);
+      const cut = move && ledger.onField(a[0]) && attackingZ(move)
+        ? view.zCutIn?.(side, dex.toID(move.kwArgs?.anim ?? move.args[1]), ...(onHold ? [{ onHold }] : [])) : null;
       await Promise.all([cut, say('own.zPower', nv(a[0]))]);
       return;
     }
@@ -155,11 +164,12 @@ export function createMegaTera({ view, warn, ledger, dex, lang = DEFAULT_LANG, a
   }
 
   const dynamax = {
-    async start({ args: a }) {
+    async start({ args: a, poweredMove }) {
       if (!ledger.onField(a[0])) { warn(`-start:dynamax:${a[0]}`); return; }
       const entry = ledger.get(a[0]), gmax = a[2] === 'Gmax';
       const form = gmax && dex ? gmaxForm(dex, dex.species.get(entry.speciesId)) : null;
-      await view.dynamax?.(positionOf(a[0]), { gmax, ...(form ? { form } : {}) });
+      const onHold = dex ? prepareMove(view, dex, poweredMove) : null; // the Max Move this turn (order.js linkPoweredMove)
+      await view.dynamax?.(positionOf(a[0]), { gmax, ...(form ? { form } : {}), ...(onHold ? { onHold } : {}) });
     },
     async end({ args: a }) {
       if (ledger.onField(a[0])) await view.undynamax?.(positionOf(a[0]), {});

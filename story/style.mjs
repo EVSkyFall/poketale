@@ -2,6 +2,8 @@ import { CARD_CSS, CHIP_CSS } from './card.mjs';
 import { DIARY_CSS } from './diary.mjs';
 import { TOAST_CSS } from './toast.mjs';
 import { SHOP_CSS } from './shop-card.mjs';
+import { ZONE_CSS } from './zone-card.mjs';
+import { RANK_FONT } from './badge-case-html.mjs'; // the badge tab's rank letter (the battle screen's pixel font)
 
 export const SHEET_CLASS = 'x-risu-pkb-sheet';
 
@@ -27,7 +29,7 @@ export function scopeCss(css, scope) {
 }
 
 export function storyCss({ scope = '.chattext' } = {}) {
-  return scopeCss([CARD_CSS, SHOP_CSS, CHIP_CSS, DIARY_CSS].join(' '), scope);
+  return scopeCss([CARD_CSS, SHOP_CSS, ZONE_CSS, CHIP_CSS, DIARY_CSS].join(' '), scope);
 }
 
 export const SHEET_FONT = 'PkbPixel';
@@ -37,5 +39,5 @@ export const fontFaceCss = (name, base64) => `@font-face{font-family:"${name}";s
 
 export async function sheetCss() {
   const { FONTS } = await import('embedded:fonts');
-  return `${fontFaceCss(SHEET_FONT, FONTS[SHEET_FONT])} ${storyCss()} ${TOAST_CSS}`;
+  return `${fontFaceCss(SHEET_FONT, FONTS[SHEET_FONT])} ${fontFaceCss(RANK_FONT, FONTS[RANK_FONT])} ${storyCss()} ${TOAST_CSS}`;
 }

@@ -1,6 +1,6 @@
 import { tween, delay } from './lifetime.js';
-import { fieldPositions } from './positions.js';
-import { fieldLayout, mapPoint, compactSpots, HORIZON } from './dynamax-layout.js';
+import { fieldPositions, isPlayerSide, QUAD } from './positions.js';
+import { fieldLayout, mapPoint, compactSpots, HORIZON, quadLayout, quadSpots } from './dynamax-layout.js';
 import { BASE_HOME } from './arena.js';
 import { zTextures } from './ui/z-art.js'; // the Dynamax emblem pictures (button, cursor, G-Max mark)
 
@@ -25,12 +25,15 @@ const SHADOW = { width: 0.8, height: 0.16, color: 0x1e0a14, rings: [[1, 0.16], [
 
 const SKY = { wash: 0.16, washColor: 0x961428 };
 
+export const STORM_WASH = Object.freeze([SKY.wash, 0.24, 0.28]); // calm, 2 storm stages (view/raid-status.js stormStage)
+
 const CLOUD_SHEETS = {
   cloud: { file: 'PRAS- Defog', frames: [0, 1, 2, 3, 4, 5, 6], opaque: true },
   puff: { file: 'PRAS- Smokescreen', frames: [0, 1, 2, 3, 4, 5, 6, 7, 8] }, // smoke puffs (Smokescreen): the burst at the feet while it grows
 };
 
 const CLOUD_RAMP = [[40, 0, 12], [112, 4, 26], [170, 24, 44]];
+const CLOUD_CELL = 96;
 
 const HALO = { count: 5, lift: 0.06, rx: 0.36, ry: 0.09, size: 0.25, speed: 0.8, alpha: 0.95 };
 const PUFFS = { count: 7, duration: 900, spread: 0.7 };
@@ -52,7 +55,24 @@ function mapPlacement(home, t) {
   return { ...home, x, y, box: { left, top, right, bottom }, anchor: home.anchor && [home.anchor[0] * t.zoom, home.anchor[1] * t.zoom] };
 }
 
-function recolour(img, opaque = false) {
+function cloudTrim(px, stride, x, y) {
+  let left = CLOUD_CELL, top = CLOUD_CELL, right = 0, bottom = 0;
+  for (let row = 0; row < CLOUD_CELL; row++) {
+    for (let col = 0, a = ((y + row) * stride + x) * 4 + 3; col < CLOUD_CELL; col++, a += 4) {
+      if (!px[a]) continue;
+      left = Math.min(left, col); right = Math.max(right, col + 1);
+      top = Math.min(top, row); bottom = Math.max(bottom, row + 1);
+    }
+  }
+  if (right <= left) return null;
+  // Keep a transparent texel at any new edge for texture sampling.
+  left = Math.max(0, left - 1); top = Math.max(0, top - 1);
+  right = Math.min(CLOUD_CELL, right + 1); bottom = Math.min(CLOUD_CELL, bottom + 1);
+  if (!left && !top && right === CLOUD_CELL && bottom === CLOUD_CELL) return null;
+  return [left, top, right - left, bottom - top];
+}
+
+function recolour(img, opaque = false, trimFrames = null) {
   const canvas = document.createElement('canvas');
   canvas.width = img.width; canvas.height = img.height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -68,7 +88,10 @@ function recolour(img, opaque = false) {
     if (opaque && px[i + 3] > 40) px[i + 3] = 255;
   }
   ctx.putImageData(data, 0, 0);
-  return canvas;
+  const cols = Math.floor(canvas.width / CLOUD_CELL), rows = Math.floor(canvas.height / CLOUD_CELL);
+  const trims = trimFrames && new Map(trimFrames.filter(i => i < cols * rows).map(i =>
+    [i, cloudTrim(px, canvas.width, (i % cols) * CLOUD_CELL, Math.floor(i / cols) * CLOUD_CELL)]));
+  return { canvas, trims, cols, rows };
 }
 
 const opaqueBoxes = new Map();
@@ -94,7 +117,7 @@ function opaqueBox(scene, key) {
 }
 
 class Sky {
-  constructor(scene) { this.scene = scene; this.state = { tilt: 0, level: 0 }; }
+  constructor(scene) { this.scene = scene; this.state = { tilt: 0, level: 0 }; this.washBase = SKY.wash; }
   get bg() { return this.scene.biomeObjects?.[0]; }
 
   parts() {
@@ -123,7 +146,7 @@ class Sky {
     }
     this.wash.clear();
     if (level > 0) {
-      const a = SKY.wash * level, c = SKY.washColor;
+      const a = this.washBase * level, c = SKY.washColor;
       this.wash.fillGradientStyle(c, c, c, c, a, a, 0, 0).fillRect(0, 0, width * 6, (h + 20) * 6);
     }
   }
@@ -140,7 +163,7 @@ class Mist {
     this.w = b.right - b.left; this.h = b.bottom - b.top; this.cx = (b.left + b.right) / 2;
     const frames = CLOUD_SHEETS.cloud.frames;
     this.parts = Array.from({ length: HALO.count }, (_, i) => {
-      const sprite = scene.add.sprite(0, 0, 'dmax-cloud:cloud', frames[(i * 3) % frames.length]).setAlpha(0);
+      const sprite = scene.add.image(0, 0, 'dmax-cloud:cloud', frames[(i * 3) % frames.length]).setAlpha(0);
       pokemon.container.addAt(sprite, 0);
       return { sprite, angle: (i / HALO.count) * Math.PI * 2, flip: i % 2 ? -1 : 1, front: null };
     });
@@ -161,6 +184,7 @@ class Mist {
       p.sprite.setPosition(this.cx + Math.cos(angle) * this.w * HALO.rx, cy + sin * this.w * HALO.ry + Math.sin(this.time * 1.7 + i) * this.h * 0.01)
         .setScale(k * near * p.flip, k * near).setAlpha(this.level.value * HALO.alpha * (0.75 + 0.25 * near));
     });
+    if (!this.puffs.length) return;
     for (const puff of this.puffs) {
       puff.t += dt * 1000;
       const f = Math.min(1, Math.max(0, puff.t) / PUFFS.duration), frames = CLOUD_SHEETS.puff.frames;
@@ -210,8 +234,9 @@ class FieldLayout {
   async apply(duration, { extra, ease: easing } = {}) {
     const s = this.scene;
     this.finish();
-    const mons = this.field(extra);
-    const layout = fieldLayout(s.double, Object.fromEntries(Object.entries(mons).map(([position, p]) => [position, { box: this.homeOf(p).box, giant: !!p.mon?.dynamax }])));
+    const mons = this.field(extra), quad = s.double === QUAD;
+    const given = Object.fromEntries(Object.entries(mons).map(([position, p]) => [position, { box: this.homeOf(p).box, giant: !!p.mon?.dynamax }]));
+    const layout = quad ? quadLayout(given) : fieldLayout(s.double, given);
     this.who = layout.who;
     const moves = [];
     const move = (object, to, now = false) => {
@@ -245,10 +270,10 @@ class FieldLayout {
     }
     for (const [position, base] of Object.entries(this.middles)) if (!wanted.has(position)) move(base, { alpha: 0 });
     // the sky
-    const sky = { ...this.sky.state }, to = { tilt: layout.camera.tilt, level: layout.who ? 1 : 0 };
+    const sky = { ...this.sky.state }, to = { tilt: layout.camera.tilt, level: layout.who && layout.who !== 'quad' ? 1 : 0 };
     // the info boxes (rule 6)
     const shown = Object.keys(mons).filter(position => s.info?.[position]);
-    const spots = layout.who ? compactSpots(shown) : {};
+    const spots = quad ? quadSpots(shown) : layout.who ? compactSpots(shown) : {};
 
     const reds = Object.fromEntries(shown.map(position => [position, !!mons[position]?.mon?.dynamax && !!layout.who]));
 
@@ -311,6 +336,14 @@ class FieldLayout {
 export class DynamaxView {
   constructor(scene) { this.scene = scene; this.layout = new FieldLayout(scene); this.cloudsReady = null; }
 
+  /** Max Raid storm stage 0-2: the sky wash (STORM_WASH) */
+  setStorm(stage) {
+    const sky = this.layout.sky, wash = STORM_WASH[stage] ?? SKY.wash;
+    if (sky.washBase === wash) return;
+    sky.washBase = wash;
+    sky.set(sky.state.tilt, sky.state.level);
+  }
+
   preload() { zTextures(this.scene); return this.scene.assets?.image?.('pbinfo_player_mini', 'images/ui/pbinfo_player_mini.png') ?? Promise.resolve(); }
 
   loadClouds() {
@@ -322,9 +355,15 @@ export class DynamaxView {
           if (s.textures.exists(key)) return;
           const img = await s.assets.loadImage(s.assets.url(`images/battle_anims/${encodeURIComponent(file)}.png`));
           if (s.textures.exists(key)) return;
-          const canvas = recolour(img, opaque), texture = s.textures.addCanvas(key, canvas);
-          const cols = Math.floor(canvas.width / 96), rows = Math.floor(canvas.height / 96);
-          for (let i = 0; i < cols * rows; i++) texture.add(i, 0, (i % cols) * 96, Math.floor(i / cols) * 96, 96, 96);
+          const { canvas, trims, cols, rows } = recolour(img, opaque, name === 'cloud' ? CLOUD_SHEETS.cloud.frames : null);
+          const texture = s.textures.addCanvas(key, canvas);
+          for (let i = 0; i < cols * rows; i++) {
+            const x = (i % cols) * CLOUD_CELL, y = Math.floor(i / cols) * CLOUD_CELL, trim = trims?.get(i);
+            if (trim) {
+              const [left, top, width, height] = trim;
+              texture.add(i, 0, x + left, y + top, width, height).setTrim(CLOUD_CELL, CLOUD_CELL, left, top, width, height);
+            } else texture.add(i, 0, x, y, CLOUD_CELL, CLOUD_CELL);
+          }
         })).then(() => true, error => { s.assets?.diagnostics?.push?.({ dynamaxClouds: String(error?.message ?? error) }); return false; });
     }
     return this.cloudsReady;
@@ -336,44 +375,56 @@ export class DynamaxView {
       this.addAura(pokemon);
       this.loadClouds().then(ok => { if (ok && pokemon.mon?.dynamax && pokemon.container.scene) this.addMist(pokemon)?.to(1, 0); });
     }
-    if (pokemon.mon?.dynamax || this.layout.who) this.layout.apply(0, { extra: pokemon });
+    if (pokemon.mon?.dynamax || this.layout.who || this.scene.double === QUAD) this.layout.apply(0, { extra: pokemon });
   }
 
   applyInfo(info, side) {
-    if (!this.layout.who) return;
-    const s = this.scene, shown = fieldPositions(s.double).filter(p => p === side || s.info?.[p]?.container?.visible);
-    info.setCompact(compactSpots(shown)[side] ?? null);
+    const s = this.scene, quad = s.double === QUAD;
+    if (!this.layout.who && !quad) return;
+    const shown = fieldPositions(s.double).filter(p => p === side || s.info?.[p]?.container?.visible);
+    info.setCompact((quad ? quadSpots(shown) : compactSpots(shown))[side] ?? null);
+    if (quad) info.setRed(!!s.pokemon?.[side]?.mon?.dynamax); // the boss's normal box red from the start (it is Dynamaxed all battle)
   }
 
   addAura(pokemon, fade = AURA_FADE) {
     const s = this.scene;
-    if (pokemon.aura || !s.add?.sprite) return;
+    if (pokemon.aura || !s.add?.image) return;
     const { sprite, asset } = pokemon, c = pokemon.container;
 
     const rings = AURA.rings.flatMap(([width, alpha], ring) => [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]
       .map(([dx, dy]) => ({ dx: dx * width, dy: dy * width, alpha, ring })));
     const level = { value: 0, pulse: 0 };
     const copies = rings.map(r => {
-      const copy = s.add.sprite(0, 0, asset.key, sprite.frame?.name ?? asset.frame).setOrigin(sprite.originX, sprite.originY).setTintFill(DYNAMAX_RED).setAlpha(0);
+
+      const copy = s.add.image(0, 0, asset.key, sprite.frame?.name ?? asset.frame).setOrigin(sprite.originX, sprite.originY).setTintFill(DYNAMAX_RED).setAlpha(0);
       c.addAt(copy, c.getIndex(sprite));
       return { copy, ...r };
     });
+
+    let innerX, innerY, innerK, innerKy, innerAlpha;
     const follow = () => {
       const name = sprite.frame?.name, k = Math.abs(c.scaleX) || 1;
 
       const copy = sprite.visible === false && pokemon.animCopy?.scene ? pokemon.animCopy : null;
       const shown = sprite.visible !== false || (copy?.visible ?? false);
       const ky = Math.abs(c.scaleY) || 1;
-      const at = copy ? { x: (copy.x - c.x) / k, y: (copy.y - c.y) / ky, sx: copy.scaleX / k, sy: copy.scaleY / ky, ox: 0.5, oy: 0.5, a: copy.alpha }
-        : { x: sprite.x, y: sprite.y, sx: sprite.scaleX, sy: sprite.scaleY, ox: sprite.originX, oy: sprite.originY, a: 1 };
+      const x = copy ? (copy.x - c.x) / k : sprite.x, y = copy ? (copy.y - c.y) / ky : sprite.y;
+      const sx = copy ? copy.scaleX / k : sprite.scaleX, sy = copy ? copy.scaleY / ky : sprite.scaleY;
+      const ox = copy ? 0.5 : sprite.originX, oy = copy ? 0.5 : sprite.originY;
+      const alpha = shown ? (copy ? copy.alpha : 1) * level.value : 0;
+      const moveInner = x !== innerX || y !== innerY || k !== innerK || ky !== innerKy;
+      const fadeInner = alpha !== innerAlpha;
       const frame = copy ? copy.frame?.name : name;
       for (const r of copies) {
         if (frame !== undefined && r.copy.frame?.name !== frame) r.copy.setFrame(frame);
-        if (r.copy.originX !== at.ox || r.copy.originY !== at.oy) r.copy.setOrigin(at.ox, at.oy);
-        if (r.copy.scaleX !== at.sx || r.copy.scaleY !== at.sy) r.copy.setScale(at.sx, at.sy);
+        if (r.copy.originX !== ox || r.copy.originY !== oy) r.copy.setOrigin(ox, oy);
+        if (r.copy.scaleX !== sx || r.copy.scaleY !== sy) r.copy.setScale(sx, sy);
         const w = r.ring ? 1 + 0.35 * level.pulse : 1;
-        r.copy.setPosition(at.x + r.dx * w / k, at.y + r.dy * w / ky).setAlpha(shown ? at.a * level.value * r.alpha * (r.ring ? 0.6 + 0.4 * level.pulse : 1) : 0);
+        if (r.ring || moveInner) r.copy.setPosition(x + r.dx * w / k, y + r.dy * w / ky);
+        if (r.ring || fadeInner) r.copy.setAlpha(alpha * r.alpha * (r.ring ? 0.6 + 0.4 * level.pulse : 1));
       }
+      if (moveInner) { innerX = x; innerY = y; innerK = k; innerKy = ky; }
+      if (fadeInner) innerAlpha = alpha;
     };
     s.events?.on?.('postupdate', follow);
     follow();
@@ -391,25 +442,41 @@ export class DynamaxView {
     this.scene.tweens.add({ targets: aura.level, value: 0, duration: fade, onComplete: () => aura.stop() });
   }
   addMist(pokemon) {
-    if (!pokemon.mist && this.scene.add?.sprite && this.scene.textures?.exists?.('dmax-cloud:puff')) pokemon.mist = new Mist(this.scene, pokemon);
+    if (!pokemon.mist && this.scene.add?.image && this.scene.add?.sprite && this.scene.textures?.exists?.('dmax-cloud:puff')) pokemon.mist = new Mist(this.scene, pokemon);
     return pokemon.mist;
   }
   removeMist(pokemon) { pokemon.mist?.destroy(); pokemon.mist = null; }
 
-  async dynamax(side, { gmax = false, form } = {}) {
+  async dynamax(side, { gmax = false, form, onHold } = {}) {
     const s = this.scene;
     let pokemon = s.requireMon(side);
     if (pokemon.mon.dynamax) return;
     const base = { speciesId: pokemon.mon.speciesId, spriteId: pokemon.mon.spriteId };
     const clouded = await this.loadClouds();
     const sound = s.audio.play(SOUND.grow);
-    await pokemon.tintIn(DYNAMAX_RED, TIMES.flash, 'Sine.easeIn');
+    const tint = pokemon.tintIn(DYNAMAX_RED, TIMES.flash, 'Sine.easeIn');
     if (gmax && form?.spriteId) {
 
+      const overlay = pokemon.getTintSprite(), events = s.game.events;
+      let early;
+      const prepare = () => {
+        if (!overlay.visible || overlay.alpha <= 0) return;
+        events.off('postrender', prepare);
+        if (s.life.signal.aborted) return;
+        const next = { ...pokemon.mon, speciesId: form.speciesId, spriteId: form.spriteId };
+        early = s.assets.mon(next, isPlayerSide(side)).catch(() => {});
+      };
+      events.on('postrender', prepare);
+      try { await tint; } finally { events.off('postrender', prepare); }
+
+      if (early) await early;
+      s.life.check();
       pokemon = await this.crossChange(side, form);
-    }
+    } else await tint;
     pokemon.mon.dynamax = { kind: gmax ? 'gmax' : 'dynamax', base };
-    await delay(s, TIMES.still);
+    const still = delay(s, TIMES.still);
+    onHold?.();
+    await still;
     this.addAura(pokemon, TIMES.grow * GROW_STEPS[1][0]);
     const mist = clouded ? this.addMist(pokemon) : null;
     mist?.billow();

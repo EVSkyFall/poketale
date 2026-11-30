@@ -1,5 +1,5 @@
 // from pokerogue src/ui/battle-info/player-battle-info.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/ui/battle-info/battle-info.ts (setLevelDisplay) @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/ui/containers/party-exp-bar.ts @ 7d7da4a8 (AGPL-3.0-only)
 
@@ -31,14 +31,21 @@ export function startSound(scene, path) {
   return { stop() { stopped = true; if (voice) { voice.pause(); scene.audio.active.delete(voice); } } };
 }
 
-export function setLevelDisplay(info, level, red = false) {
+export function setLevelDisplay(info, level, red = false, reuse = false) {
   const scene = info.scene, digits = String(level);
+  const key = red ? 'numbers_red' : 'numbers';
+  const x = info.levelX - 8 * Math.max(digits.length - 3, 0);
+  if (reuse && info.level.x === x) {
+    const [label, numbers] = info.level.list;
+    if (label?.texture?.key === 'overlay_lv' && numbers?.list?.length === digits.length &&
+        numbers.list.every((glyph, i) => glyph.texture.key === key && glyph.frame.name === digits[i])) return;
+  }
   info.level.removeAll(true);
   info.level.add(scene.add.image(5.5, 0, 'overlay_lv').setOrigin(1, 0.5));
   const numbers = scene.add.container(9.5, -0.5);
-  [...digits].forEach((char, i) => numbers.add(scene.add.image(i * 8, 0, red ? 'numbers_red' : 'numbers', char)));
+  [...digits].forEach((char, i) => numbers.add(scene.add.image(i * 8, 0, key, char)));
   info.level.add(numbers);
-  info.level.setX(info.levelX - 8 * Math.max(digits.length - 3, 0));
+  info.level.setX(x);
 }
 
 export class ExpBar {
@@ -48,8 +55,38 @@ export class ExpBar {
     this.bar = scene.add.image(-98, 18, 'overlay_exp').setOrigin(0);
 
     this.maskRect = scene.make.graphics({ add: false }).setScale(6).fillStyle(0xffffff).fillRect(127, 126, 85, 2);
-    this.bar.setMask(this.maskRect.createGeometryMask());
+    this.mask = this.maskRect.createGeometryMask();
+    this.bar.setMask(this.mask);
+    if (!info.mini && this.bar.width === 85 && this.bar.height === 2) {
+      const { bar } = this, willRender = bar.willRender;
+
+      bar.willRender = camera => willRender.call(bar, camera) && this.prepareBar(camera);
+    }
     info.container.add([this.label, this.bar]);
+  }
+
+  prepareBar(camera) {
+    const { bar, mask, maskRect, info } = this, { x, y } = info.container;
+    const zoom = camera.zoom, width = maskRect.x;
+
+    if (x === 310 && y === -72 && camera === this.scene.cameras.main && (zoom === 1 || zoom === 0.5)) {
+      if (width !== this.lastBarWidth || zoom !== this.lastBarZoom) {
+        this.lastBarWidth = width; this.lastBarZoom = zoom;
+        const edge = width * zoom, pixels = Math.round(edge);
+
+        this.barCrop = width >= 0 && width <= EXP_BAR_WIDTH && Math.abs(edge - pixels) <= 0.375 ? pixels / (6 * zoom) : null;
+      }
+      if (this.barCrop !== null) {
+        if (bar.mask) bar.clearMask();
+        if (this.appliedBarCrop !== this.barCrop) {
+          bar.setCrop(0, 0, this.barCrop, 2);
+          this.appliedBarCrop = this.barCrop;
+        }
+        return this.barCrop > 0;
+      }
+    }
+    if (!bar.mask) { bar.setCrop().setMask(mask); this.appliedBarCrop = undefined; }
+    return true;
   }
   /** Set instantly (updatePokemonExpDisplay skip) */
   set(level, ratio = 0) {
@@ -81,7 +118,7 @@ export class ExpBar {
     await delay(this.scene, 500 * levelDurationMultiplier);
     this.maskRect.x = 0; this.ratio = 0;
   }
-  destroy() { this.scene.tweens.killTweensOf(this.maskRect); this.bar.clearMask(true); this.maskRect.destroy(); }
+  destroy() { this.scene.tweens.killTweensOf(this.maskRect); this.bar.clearMask(); this.mask.destroy(); this.maskRect.destroy(); }
 }
 
 export class PartyExpBar {

@@ -1,13 +1,14 @@
 {
-  "_source": "hand-written: one entry per League Milestone of the compatible bot; slot = its slot in that bot's chat variable (Unova: both sets share slots 37-47); name [ko, en] = that bot's names (Japanese: data/milestone-words.json); kind = gym (left out) | trial (Alola island trial) | grand (Alola grand trial; queen = a kahuna who is a woman) | champion (shown at the end of its region, never counted as a badge); leaders and place [ko, en]; picture = PokeAPI sprites/badges/<n>.png (number matched by eye; Paldea = 70-77) or an item icon (Alola: the Z-Crystal the trial gives); Korean place names = the official Korean game text (PKHeX Resources/text/locations)",
+  "_source": "hand-written: one entry per League Milestone of the compatible bot; slot = its slot in that bot's chat variable (Unova: both sets share slots 37-47); name [ko, en] = that bot's names (Japanese: data/milestone-words.json); kind = gym (left out) | trial (Alola island trial) | grand (Alola grand trial; queen = a kahuna who is a woman) | champion (shown at the end of its region, never counted as a badge); leaders and place [ko, en]; picture = PokeAPI sprites/badges/<n>.png (number matched by eye; Paldea = 70-77) or an item icon (Alola: the Z-Crystal the trial gives); Korean place names = the official Korean game text (PKHeX Resources/text/locations). A region entry with of = a set of that status-window region (Unova's Black 2 / White 2, Kalos's Legends: Z-A), game = the region's game it is the set of (story/machine-standards.mjs; the badges left - story/badges.mjs badgesLeft). Legends: Z-A: the Z-A Royale ranks F-A and the final battle won are badges (kind rank, slot null - the compatible bot has no slot for them, so our change block's badge field records them in its chat too; rank = the letter, end = the final; the badge case shows them as one row under the region, its picture spot the furthest letter (the trophy after the final) - screen text badge.set.<set id>); names: Bulbapedia Z-A Royale (ranks Z..A; the story ends with a final battle after Rank A, no title - the final's name is ours); other spellings in data/milestone-words.json also",
   "regions": [
     { "id": "kanto", "name": ["관동", "Kanto"] },
     { "id": "johto", "name": ["성도", "Johto"] },
     { "id": "hoenn", "name": ["호연", "Hoenn"] },
     { "id": "sinnoh", "name": ["신오", "Sinnoh"] },
     { "id": "unova", "name": ["하나 (블랙·화이트)", "Unova (Black & White)"] },
-    { "id": "unova2", "name": ["하나 (블랙2·화이트2)", "Unova (Black 2 & White 2)"] },
+    { "id": "unova2", "name": ["하나 (블랙2·화이트2)", "Unova (Black 2 & White 2)"], "of": "unova" },
     { "id": "kalos", "name": ["칼로스", "Kalos"] },
+    { "id": "kalosza", "name": ["칼로스 (레전즈 Z-A)", "Kalos (Legends: Z-A)"], "of": "kalos", "game": "za" },
     { "id": "alola", "name": ["알로라", "Alola"] },
     { "id": "galar", "name": ["가라르", "Galar"] },
     { "id": "paldea", "name": ["팔데아", "Paldea"] }
@@ -82,6 +83,14 @@
     { "id": "kalos-psychic", "region": "kalos", "slot": 54, "name": ["사이킥배지", "Psychic Badge"], "leaders": [["고지카", "Olympia"]], "place": ["향전시티", "Anistar City"], "picture": { "pokeapi": 49 } },
     { "id": "kalos-iceberg", "region": "kalos", "slot": 55, "name": ["아이스버그배지", "Iceberg Badge"], "leaders": [["우르프", "Wulfric"]], "place": ["이설시티", "Snowbelle City"], "picture": { "pokeapi": 50 } },
     { "id": "kalos-champion", "region": "kalos", "kind": "champion", "slot": 56, "name": ["칼로스 챔피언", "Kalos Champion"] },
+
+    { "id": "kalosza-f", "region": "kalosza", "kind": "rank", "slot": null, "rank": "F", "name": ["랭크 F", "Rank F"], "place": ["미르시티", "Lumiose City"] },
+    { "id": "kalosza-e", "region": "kalosza", "kind": "rank", "slot": null, "rank": "E", "name": ["랭크 E", "Rank E"], "place": ["미르시티", "Lumiose City"] },
+    { "id": "kalosza-d", "region": "kalosza", "kind": "rank", "slot": null, "rank": "D", "name": ["랭크 D", "Rank D"], "place": ["미르시티", "Lumiose City"] },
+    { "id": "kalosza-c", "region": "kalosza", "kind": "rank", "slot": null, "rank": "C", "name": ["랭크 C", "Rank C"], "place": ["미르시티", "Lumiose City"] },
+    { "id": "kalosza-b", "region": "kalosza", "kind": "rank", "slot": null, "rank": "B", "name": ["랭크 B", "Rank B"], "place": ["미르시티", "Lumiose City"] },
+    { "id": "kalosza-a", "region": "kalosza", "kind": "rank", "slot": null, "rank": "A", "name": ["랭크 A", "Rank A"], "place": ["미르시티", "Lumiose City"] },
+    { "id": "kalosza-final", "region": "kalosza", "kind": "rank", "slot": null, "end": true, "name": ["Z-A 로얄 최종 배틀", "Z-A Royale Final Battle"], "place": ["미르시티", "Lumiose City"] },
 
     { "id": "alola-normal", "region": "alola", "kind": "trial", "slot": 57, "name": ["일리마의 시련", "Ilima's Trial"], "leaders": [["일리마", "Ilima"]], "place": ["우거진 동굴", "Verdant Cavern"], "picture": { "item": "normaliumz" } },
     { "id": "alola-water", "region": "alola", "kind": "trial", "slot": 58, "name": ["수련의 시련", "Lana's Trial"], "leaders": [["수련", "Lana"]], "place": ["잔잔한물가언덕", "Brooklet Hill"], "picture": { "item": "wateriumz" } },

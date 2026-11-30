@@ -7,13 +7,14 @@ import storyNames from '../data/story-names.json' with { type: 'json' };
 import { customText } from './custom-items.mjs';
 import { sideParts } from './blocks.mjs';
 import { ruleText } from './failure.mjs';
+import { badgeById, inLang } from './badges.mjs';
 
 // -- Korean particles (chosen by final consonant) ---------------------
 
 const LETTER_BATCHIM = { L: 'l', R: 'l', M: true, N: true };
 function batchim(word) {
   const text = String(word ?? '').trim().replace(/[)\]"'’”」』>]+$/u, '');
-  const abbr = /[가-힣0-9]([A-Z]{1,3})$/.exec(text);
+  const abbr = /[가-힣0-9] ?([A-Z]{1,3})$/.exec(text);
   if (abbr) return LETTER_BATCHIM[abbr[1].slice(-1)] ?? false;
   const c = text.slice(-1);
   if (!c) return null;
@@ -86,7 +87,7 @@ function effectLine(event, lang, k) {
   if (event.kind === 'evolve') return t('diary.fx.evolve', { species: k.p(k.sp(event.species), '으로/로') });
   if (event.kind === 'teach') return t('diary.fx.teach', { move: k.move(event.move) });
   // Out-of-battle items
-  if (event.kind === 'evs') return t(event.to > event.from ? 'diary.fx.evs' : 'diary.fx.evsDown', { stat: statName(event.stat, lang) }); // how much is hidden (user 2026-11-08)
+  if (event.kind === 'evs') return event.hidden ? '' : t(event.to > event.from ? 'diary.fx.evs' : 'diary.fx.evsDown', { stat: statName(event.stat, lang) }); // how much is hidden
   if (event.kind === 'exp') return `${t('diary.fx.exp', { n: count(event.amount, lang) })}${event.to > event.from ? `, Lv${event.from} → ${event.to}` : ''}`;
   if (event.kind === 'ability') return t('diary.fx.ability', { from: k.ability(event.from), to: k.ability(event.to) });
   if (event.kind === 'nature') return t('diary.fx.nature', { nature: natureName(event.nature, lang) });
@@ -121,6 +122,8 @@ export function diaryLine(event, lang, names) {
   const who = k.mon(event?.who);
   switch (event?.kind) {
     case 'battle': return battleLine(event, lang, k);
+
+    case 'raidReward': return event.items?.length ? t('diary.raid', { items: p(listOf(event.items.map(([id, n]) => `${item(id)}${n > 1 ? ` ×${n}` : ''}`), lang), '을/를') }) : null;
     case 'line': return event.text; // made already (commandLines)
     case 'add': {
       const name = event.who?.name ? t('diary.nicknamed', { name: event.who.name, species: k.sp(event.who.species) }) : k.sp(event.who?.species);
@@ -152,6 +155,7 @@ export function diaryLine(event, lang, names) {
     case 'deposit': return t('diary.deposit', { who: p(who, '을/를') });
     case 'withdraw': return event.revived ? t('diary.received', { mon: p(who, '을/를') }) : t('diary.withdraw', { who: p(who, '을/를') });
     case 'evolvelock': return t(event.locked ? 'diary.evolveLock' : 'diary.evolveUnlock', { who: p(who, '이/가') });
+    case 'points': return t('diary.points', { who });
     case 'nickname': return t('diary.nickname', { species: k.sp(event.who?.species) || who, name: quoted(lang, event.name, ['이라는', '라는']) });
     case 'hold':
       if (event.item) return t('diary.give', { who, item: p(item(event.item, event), '을/를') });
@@ -174,10 +178,16 @@ export function diaryLine(event, lang, names) {
         event.bonus?.length && t('diary.shopBonus', { items: list(event.bonus) }),
         event.sell?.length && t('diary.shopSell', { items: list(event.sell), money: `+${moneyAmount(event.got, lang)}` })].filter(Boolean).join(' · ');
     }
+    case 'battleMoney': return event.delta < 0 ? t('diary.moneyLost', { money: p(moneyText(-event.delta, lang), '을/를') })
+      : t(event.wild ? 'diary.moneyGot' : 'diary.prize', { money: p(moneyText(event.delta, lang), '을/를') });
     case 'money': return event.delta > 0 ? t('diary.moneyGot', { money: p(moneyText(event.delta, lang), '을/를') })
       : t('diary.moneySpent', { money: p(moneyText(-event.delta, lang), '을/를') });
 
-    case 'evs': case 'exp': case 'ability': case 'nature': case 'hypertrain': case 'ppup': case 'tera': case 'form': case 'gmax': case 'dmaxLevel': return `${who}: ${effectLine(event, lang, k)}`;
+    case 'badge': { const badge = badgeById(event.id); return badge ? t('diary.badge', { badge: p(inLang(badge.name, lang), '을/를') }) : null; }
+
+    case 'evs': if (event.hidden) return null;
+
+    case 'exp': case 'ability': case 'nature': case 'hypertrain': case 'ppup': case 'tera': case 'form': case 'gmax': case 'dmaxLevel': return `${who}: ${effectLine(event, lang, k)}`;
     case 'friendship': return null;
 
     case 'gotEgg': return t('diary.gotEgg', { box: boxSent(event.box, lang) });
@@ -202,6 +212,9 @@ export function resultEvents(meta, state = null) {
   const wild = meta.wild ?? String(meta.title ?? '').startsWith('야생');
   const events = [{ kind: 'battle', outcome: meta.outcome, title: meta.title ?? '', wild, caught, box: caught?.storage ? boxOf(state, caught.storage - 1) : null }];
   for (const e of meta.evolved ?? []) events.push({ kind: 'evolve', who: { species: e.from, name: '' }, species: e.to });
+  if (meta.raid?.rewards?.length) events.push({ kind: 'raidReward', items: meta.raid.rewards });
+
+  if (Number.isSafeInteger(meta.money) && meta.money) events.push({ kind: 'battleMoney', delta: meta.money, wild });
   return events;
 }
 
@@ -330,9 +343,9 @@ const ICON_SWORD = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M15.6 2
   + '<path d="M4.3 9.5 8.5 13.7" stroke="#d8434d" stroke-width="2.1" stroke-linecap="round"/><path d="M6.3 11.7 3.3 14.7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
   + '<circle cx="2.7" cy="15.3" r="1.2" fill="currentColor"/></svg>';
 
-const ICON_GRASS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 21.5C4.8 17 4.6 12 2.6 7.6c4 2.2 5.8 7.4 5.4 13.9zM8 21.5c.7-6.8 2-12.6 4-18 2 5.4 3.3 11.2 4 18zM21.5 21.5c-2.3-4.5-2.1-9.5-.1-13.9-4 2.2-5.8 7.4-5.4 13.9z"'
-  + ' fill="#7cc25e" stroke="#23435f" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9v10" stroke="#3f8a5a" stroke-width="1.4" stroke-linecap="round"/></svg>';
-const FORGE_ICONS = { wild: ICON_GRASS, trainer: ICON_BALL };
+const BALL_SHAPES = ICON_BALL.replace(/^<svg[^>]*>|<\/svg>$/g, '').replaceAll('stroke-width="2"', 'stroke-width="2.8"');
+const ICON_BALLS = `<svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(0 6.6) scale(.64)">${BALL_SHAPES}</g><g transform="translate(8.6 1.4) scale(.64)">${BALL_SHAPES}</g></svg>`;
+const FORGE_ICONS = { trainer: ICON_BALL, double: ICON_BALLS };
 /** A confirm-step button's action (x-risu-pkba-) for a kind of battle */
 const forgeAction = kind => `forge${kind}`;
 

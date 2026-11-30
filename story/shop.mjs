@@ -1,12 +1,13 @@
 import SHOP from '../data/shop.json' with { type: 'json' };
 import { shopsIn, shopsInText, seededIndex } from './blocks.mjs';
-import { latestStatus, statusPlacesIn, OWN_MONEY_SHOWN } from './compat.mjs';
+import { ownMoneyShown } from './compat.mjs';
+import { sceneAt, latestScene } from './scene.mjs';
 import { badgeCount } from './badges.mjs';
 import { isBall, BAG_ITEMS } from '../engine/bag.mjs';
 import { OUTSIDE_ITEMS, isZCrystalId, Z_CRYSTALS, isTm } from './items.mjs';
 import { norm, escapeRe } from './norm.mjs';
 import { isCustomItem } from './custom-items.mjs';
-import { regionGimmick, DEFAULT_FOE_GIMMICKS } from './gimmicks.mjs';
+import { regionGimmick, gimmicksFor, gimmickGoodsByGen, DEFAULT_FOE_GIMMICKS } from './gimmicks.mjs';
 import { machinesOf } from './item-info.mjs';
 import { machineUsedUp, parseMachineId, MACHINE_STANDARDS } from './machine-standards.mjs';
 import { genHas } from '../engine/generation.mjs';
@@ -68,24 +69,48 @@ const realDate = (y, m, d) => {
 
 const NO_YEAR = 2001;
 
-export function storyWeek(dateText) {
+function storyDate(dateText) {
   const text = String(dateText ?? '').normalize('NFKC').trim();
   if (!text) return null;
   let m = /(\d{4})\s*(?:[-./]|년)\s*(\d{1,2})\s*(?:[-./]|월)\s*(\d{1,2})/.exec(text);
   if (m) {
     const date = realDate(Number(m[1]), Number(m[2]), Number(m[3]));
-    if (!date) return null;
-    const { year, week } = isoWeek(date);
-    return year * 100 + week;
+    return date ? { year: Number(m[1]), date } : null;
   }
   m = /^(?:day\s*)?(\d{1,5})(?:\s*일차)?$/i.exec(text);
-  if (m) return Number(m[1]) >= 1 ? Math.floor((Number(m[1]) - 1) / 7) + 1 : null;
+  if (m) return Number(m[1]) >= 1 ? { day: Number(m[1]) } : null;
   m = /(\d{1,2})\s*(?:[-./]|월)\s*(\d{1,2})/.exec(text);
   if (m) {
     const date = realDate(NO_YEAR, Number(m[1]), Number(m[2]));
-    return date ? isoWeek(date).week : null;
+    return date ? { year: null, date } : null;
   }
   return null;
+}
+
+export function storyWeek(dateText) {
+  const at = storyDate(dateText);
+  if (!at) return null;
+  if (at.day) return Math.floor((at.day - 1) / 7) + 1;
+  const { year, week } = isoWeek(at.date);
+  return at.year === null ? week : year * 100 + week;
+}
+
+export const SHOP_DAYS = 3;
+
+export function storyDays(dateText) {
+  const at = storyDate(dateText);
+  if (!at) return null;
+  if (at.day) return `d${SHOP_DAYS}:day${Math.floor((at.day - 1) / SHOP_DAYS)}`;
+  const days = Math.round((at.date.getTime() - (at.year === null ? Date.UTC(NO_YEAR, 0, 1) : 0)) / DAY);
+  return `d${SHOP_DAYS}:${at.year === null ? 'md' : ''}${Math.floor(days / SHOP_DAYS)}`;
+}
+
+export function storyDay(dateText) {
+  const at = storyDate(dateText);
+  if (!at) return null;
+  if (at.day) return `day${at.day}`;
+  const days = Math.round((at.date.getTime() - (at.year === null ? Date.UTC(NO_YEAR, 0, 1) : 0)) / DAY);
+  return `${at.year === null ? 'md' : ''}${days}`;
 }
 
 // -- What is on the shelves ---------------------------------
@@ -306,11 +331,20 @@ const ticketOf = (category, id) => (typeof category.tickets === 'object' ? categ
 
 const categoryWeight = (category, items) => Math.min(items.reduce((sum, id) => sum + ticketOf(category, id), 0), category.cap ?? Infinity);
 
-const gimmickSold = (gimmick, region, foeGimmicks, gen = null) => (foeGimmicks === 'pokerogue' ? genHas(gen, gimmick) : gimmick === regionGimmick(region, gen));
+const rowsOf = sell => !!sell.myGimmicks;
+const gimmickSold = (gimmick, region, sell, gen = null) => (rowsOf(sell)
+  ? gimmicksFor(sell.myGimmicks, { rule: sell.rule, region, dynamax: region === 'galar' }).includes(gimmick)
+  : sell.foeGimmicks === 'pokerogue' ? genHas(gen, gimmick) : gimmick === regionGimmick(region, gen));
 
-function familyItems(shop, category, region, foeGimmicks, machines = null, gen = null) {
-  if (category.gimmick && !gimmickSold(category.gimmick, region, foeGimmicks, gen)) return [];
-  const keep = keepOf(gen);
+const ROWS_ONLY_GIMMICK = new Set(['terashard']);
+const gimmickOf = (category, sell) => (category.gimmick && (rowsOf(sell) || !ROWS_ONLY_GIMMICK.has(category.key)) ? category.gimmick : null);
+
+const goodsByGen = sell => !rowsOf(sell) || gimmickGoodsByGen(sell.myGimmicks);
+
+function familyItems(shop, category, region, sell, machines = null, gen = null) {
+  const gimmick = gimmickOf(category, sell);
+  if (gimmick && !gimmickSold(gimmick, region, sell, gen)) return [];
+  const keep = gimmick && !goodsByGen(sell) ? null : keepOf(gen);
   return keep ? familyIn(shop, category, region, machines).filter(keep) : familyIn(shop, category, region, machines);
 }
 function familyIn(shop, category, region, machines) {
@@ -320,9 +354,9 @@ function familyIn(shop, category, region, machines) {
   return [...category.items.filter(id => !Object.hasOwn(trs.replaces, id)), ...(shop === trs.shop ? trs.items : [])];
 }
 
-function specialGoods(shop, seed, region, foeGimmicks, owned = new Set(), machines = null, gen = null) {
+function specialGoods(shop, seed, region, sell, owned = new Set(), machines = null, gen = null) {
   const { count } = SHOP.specials[shop];
-  const families = SHOP.specials[shop].categories.map(c => { const items = familyItems(shop, c, region, foeGimmicks, machines, gen); return { ...c, items, weight: categoryWeight(c, items) }; })
+  const families = SHOP.specials[shop].categories.map(c => { const items = familyItems(shop, c, region, sell, machines, gen); return { ...c, items, weight: categoryWeight(c, items) }; })
     .filter(f => f.items.length && f.weight > 0);
   const pickFamily = (list, at) => list.find(f => f.key === weighted(list.map(f => [f.key, f.weight]), at));
   const pickItem = (family, items, at) => weighted(items.map(id => [id, ticketOf(family, id) || 1]), at);
@@ -378,18 +412,20 @@ function seededWeightedPick(list, k, seed) {
   return out;
 }
 
-const giftRows = (shop, badges, region, foeGimmicks, bag, owned, gen) => SHOP.gifts.filter(g => g.shops.includes(shop) && (badges ?? 0) >= g.badges
-  && (!g.gimmick || gimmickSold(g.gimmick, region, foeGimmicks, gen)) && itemInGen(g.id, gen) && !(bag?.[g.id] > 0) && !owned.includes(g.id)).map(g => g.id);
+const giftRows = (shop, badges, region, sell, bag, owned, gen) => SHOP.gifts.filter(g => g.shops.includes(shop) && (badges ?? 0) >= g.badges
+  && (!g.gimmick || gimmickSold(g.gimmick, region, sell, gen)) && (g.gimmick && !goodsByGen(sell) ? true : itemInGen(g.id, gen))
+  && !(bag?.[g.id] > 0) && !owned.includes(g.id)).map(g => g.id);
 
-export function shopStock({ kind, region = null, townId = null, period = null, badges = 0, town = [], bought = new Set(), foeGimmicks = DEFAULT_FOE_GIMMICKS, bag = {}, owned = [], machines = null,
-  gen = null, game = null } = {}) {
+export function shopStock({ kind, region = null, townId = null, period = null, badges = 0, town = [], bought = new Set(), foeGimmicks = DEFAULT_FOE_GIMMICKS, myGimmicks = null, rule = null,
+  bag = {}, owned = [], held = [], machines = null, gen = null, game = null } = {}) {
+  const sell = { foeGimmicks, myGimmicks, rule };
   const shop = SHOP_KINDS.includes(kind) ? kind : 'mart';
   const seed = shelvesSeed({ kind: shop, region, town: townId, period });
-  if (game && Object.hasOwn(SHOP.games, game)) return gameShelf({ shop, seed, game, badges, town, region, bag });
+  if (game && Object.hasOwn(SHOP.games, game)) return gameShelf({ shop, seed, game, badges, town, region, bag, held });
   const keep = keepOf(gen);
   const inGen = list => (keep ? list.filter(keep) : list);
   const basics = inGen(SHOP.mart.basics.filter(row => shop === 'department' || (badges ?? 0) >= row.badges).flatMap(row => row.items));
-  const gifts = giftRows(shop, badges, region, foeGimmicks, bag, owned, gen).filter(id => !basics.includes(id));
+  const gifts = giftRows(shop, badges, region, sell, bag, owned, gen).filter(id => !basics.includes(id));
   const have = new Set([...basics, ...gifts]);
   const fresh = list => list.filter(id => !have.has(id) && (have.add(id), true));
   const { picks: martPicks } = SHOP.mart, { picks: deptPicks } = SHOP.department;
@@ -411,14 +447,15 @@ export function shopStock({ kind, region = null, townId = null, period = null, b
 
   const kept = Object.keys(bag ?? {}).filter(id => bag[id] > 0 && isTm(id) && !machineUsedUp(id));
   const had = new Set([...ONE_PER_PLAYER, ...kept].filter(id => (bag?.[id] > 0 || owned.includes(id)) && !bought.has(limitedKey(seed, id))));
-  const specials = specialGoods(shop, seed, region, foeGimmicks, had, machines, gen).filter(entry => !have.has(entry.id))
+  const specials = specialGoods(shop, seed, region, sell, had, machines, gen).filter(entry => !have.has(entry.id))
     .map(entry => (bought.has(limitedKey(seed, entry.id)) ? { ...entry, soldOut: true } : entry));
   return [...stock, ...specials];
 }
 
-function gameShelf({ shop, seed, game, badges, town, region, bag }) {
-  const { goods, machines, machineShops } = SHOP.games[game];
-  const sold = id => Object.hasOwn(goods, id);
+function gameShelf({ shop, seed, game, badges, town, region, bag, held = [] }) {
+  const { goods, machines, machineShops, badges: from = {}, once = [] } = SHOP.games[game];
+  const had = id => bag?.[id] > 0 || held.includes(id);
+  const sold = id => Object.hasOwn(goods, id) && (from[id] ?? 0) <= (badges ?? 0) && !(once.includes(id) && had(id));
   const specialty = new Set(SHOP.specialties.map(s => s.item));
   const basics = SHOP.mart.basics.filter(row => shop === 'department' || (badges ?? 0) >= row.badges).flatMap(row => row.items).filter(sold);
   const have = new Set(basics);
@@ -426,25 +463,30 @@ function gameShelf({ shop, seed, game, badges, town, region, bag }) {
   const { picks: martPicks } = SHOP.mart;
   const picks = shop === 'mart'
     ? fresh(seededPick(martPicks.items.filter(id => sold(id) && !have.has(id)), martPicks.min + seededIndex(`${seed}:count`, martPicks.max - martPicks.min + 1), seed))
-    : fresh(Object.keys(goods).filter(id => !specialty.has(id)));
+    : fresh(Object.keys(goods).filter(id => sold(id) && !specialty.has(id)));
   picks.push(...fresh(townSpecialties(town, region).filter(sold)));
   const discs = machineShops.includes(shop) ? Object.keys(machines).filter(id => machineUsedUp(id) || !(bag?.[id] > 0)) : [];
-  return [...basics.map(id => ({ id, price: goods[id], special: false })), ...picks.map(id => ({ id, price: goods[id], special: true })),
+  return [...basics.map(id => ({ id, price: goods[id], special: false })), ...picks.map(id => ({ id, price: goods[id], special: true, ...(once.includes(id) ? { one: true } : {}) })),
     ...discs.map(id => ({ id, price: machines[id], special: true, ...(machineUsedUp(id) ? {} : { one: true }) }))];
 }
 
 export const shelvesSeed = ({ kind, region = null, town = null, period = null }) => (town
   ? `shop:${kind}:${region ?? ''}:${town}:${period ?? ''}` : `shop:${kind}:${region ?? ''}:${period ?? ''}`);
 
-export function shopTownAt(chat, at, { region = null, name = null } = {}) {
+export function shopTownAt(chat, at, { region = null, name = null, town = null, own = null } = {}) {
   const messages = chat?.message ?? [];
-  const status = latestStatus(chat, at ?? Infinity);
+  const looked = lookedOf(chat);
+  const last = Math.min(at ?? Infinity, messages.length - 1);
+
+  const scene = sceneAt(chat);
+  const written = town ? townOf([town], region) : null;
+  if (written) for (let i = last; i >= 0; i--) if (messageTowns(looked, scene, messages[i], i).has(written)) return written;
+  const status = scene.latest(at ?? Infinity, own);
   const here = (name ? townOf([name], region) : null) ?? townOf([status?.location, status?.site].filter(Boolean), region);
   if (here) return here;
-  const looked = lookedOf(chat);
-  for (let i = Math.min(at ?? Infinity, messages.length - 1); i >= 0; i--) {
-    const town = messageTown(looked, messages[i], i, region);
-    if (town) return town;
+  for (let i = last; i >= 0; i--) {
+    const passed = messageTown(looked, scene, messages[i], i, region);
+    if (passed) return passed;
   }
   return null;
 }
@@ -459,15 +501,36 @@ function lookedOf(chat) {
   return looked;
 }
 
-function messageTown(looked, message, i, region) {
-  if (message?.role !== 'char') return null;
-  const data = String(message.data ?? '');
+function lookedAt(looked, scene, message, i) {
+  const data = String(message.data ?? ''), read = scene.placesKey(i);
   let entry = looked.get(i);
-  if (!entry || entry.data !== data) looked.set(i, entry = { data, towns: new Map() });
+  if (!entry || entry.data !== data || entry.read !== read) looked.set(i, entry = { data, read, towns: new Map(), named: null });
+  return entry;
+}
+
+const NO_TOWNS = new Set();
+
+function messageTowns(looked, scene, message, i) {
+  if (message?.role !== 'char') return NO_TOWNS;
+  const entry = lookedAt(looked, scene, message, i);
+  if (!entry.named) {
+    entry.named = new Set();
+    for (const window of scene.placesIn(i)) {
+      for (const place of [window.location, window.site].filter(Boolean)) {
+        for (const name of placeHits(place)) for (const rank of TOWN_RANKS.get(name) ?? []) entry.named.add(TOWNS[rank].id);
+      }
+    }
+  }
+  return entry.named;
+}
+
+function messageTown(looked, scene, message, i, region) {
+  if (message?.role !== 'char') return null;
+  const entry = lookedAt(looked, scene, message, i);
   const r = region ?? '';
   if (!entry.towns.has(r)) {
     let town = null;
-    for (const window of statusPlacesIn(message)) if ((town = townOf([window.location, window.site].filter(Boolean), region))) break;
+    for (const window of scene.placesIn(i)) if ((town = townOf([window.location, window.site].filter(Boolean), region))) break;
     entry.towns.set(r, town);
   }
   return entry.towns.get(r);
@@ -477,17 +540,22 @@ const PERIOD_MESSAGES = 10;
 
 export const shopPeriod = (week, at) => (week ?? `m${Math.floor(Math.max(0, at ?? 0) / PERIOD_MESSAGES)}`);
 
-export function shopContext(state, chat, at, { compat = false, balance = null, machinesAt = () => null, genAt = () => null, gameAt = () => null, rulesAt = () => null, name = null } = {}) {
-  const status = latestStatus(chat, at ?? Infinity);
+export function shopContext(state, chat, at, { compat = false, balance = null, machinesAt = () => null, genAt = () => null, gameAt = () => null, rulesAt = () => null, name = null, town = null,
+  own = null } = {}) {
+
+  const status = latestScene(chat, at ?? Infinity, own);
   const week = storyWeek(status?.date);
   const region = status?.region ?? null;
   const i = Number.isInteger(at) ? at : (chat?.message ?? []).length;
+  const rules = rulesAt(i);
   const gen = genAt(i) ?? null;
   const game = gameAt(chat, i, region) ?? null;
-  const townId = rulesAt(i)?.shopTown010 ? shopTownAt(chat, at, { region, name }) : null;
-  return { region, ...(townId ? { townId } : {}), machines: machinesAt(chat, i, region), ...(gen ? { gen } : {}), ...(game ? { game } : {}), week, period: shopPeriod(week, at), badges: badgeCount(state),
+  const townId = rules?.shopTown010 ? shopTownAt(chat, at, { region, name, town: rules.shopTownField011 ? town : null, own }) : null;
+  const dated = rules?.shopDays011 ? storyDays(status?.date) : week;
+  return { region, ...(townId ? { townId } : {}), machines: machinesAt(chat, i, region), ...(gen ? { gen } : {}), ...(game ? { game } : {}), week, period: shopPeriod(dated, at), badges: badgeCount(state),
     town: shopPlaces(status, name, region),
-    money: !compat && OWN_MONEY_SHOWN && Number.isFinite(state?.money) ? state.money : null,
+
+    money: !compat && rules?.wallet011 === true && ownMoneyShown(state) ? state.money : null,
     budget: compat && Number.isFinite(balance) ? balance : null };
 }
 

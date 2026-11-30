@@ -1,11 +1,12 @@
-import { readEvent, positionOf, sideIndexOf, isIdent, teamOf, fieldPositions } from './read.js';
+import { readEvent, positionOf, sideIndexOf, isIdent, teamOf, fieldPositions, movePlays } from './read.js';
 import { monView } from './mon.js';
 import { createLedger } from './ledger.js';
 import { createEffects, EFFECT_KINDS } from './steps-effects.js';
-import { createMegaTera, MEGA_KINDS, moveNameOf, dynamaxState } from './steps-mega.js';
+import { createMegaTera, MEGA_KINDS, moveNameOf, dynamaxState, prepareMove } from './steps-mega.js';
 import { createBagSteps, BAG_KINDS } from './steps-bag.js';
 import { createExpSteps, EXP_KINDS } from './steps-exp.js';
 import { RUN_KINDS } from './run.js';
+import { createRaidSteps, RAID_KINDS } from './steps-raid.js'; // Max Raid lines and status (engine/raid.mjs)
 import { winnerSide } from '../engine/core.mjs'; // winning side id (correct even when both trainers share a name)
 import { text as baseText, ownText, nameWithAffix } from './text.js';
 import { DEFAULT_LANG } from './lang.js';
@@ -22,7 +23,7 @@ export function createSteps({ battle, view, names, warn, bag, options, run, mode
   const foeTrainers = [...new Set([battle.sides?.[1]?.name, ...(battle.sides ?? []).filter(side => side?.n % 2).flatMap(side => side.pokemon ?? [])
     .map(p => p.m.trainer ?? (p.side.n === 3 && !p.m.split ? p.side.name : null))].filter(Boolean))].join(' & ');
 
-  const sideAffix = nameWithAffix(lang, wild);
+  const sideAffix = nameWithAffix(lang, wild, !!battle.storyRaid);
   const affix = (name, position) => {
     const partner = name !== undefined && ledger.atField(position)?.partner;
     return partner ? ownText('own.partnerPokemonWithAffix', { trainerName: partner, pokemonName: name }, lang) : sideAffix(name, position);
@@ -35,6 +36,7 @@ export function createSteps({ battle, view, names, warn, bag, options, run, mode
 
   const exp = createExpSteps({ battle, view, names, warn, ledger, options, mode, onInput, lang });
   const runSteps = run?.steps({ view, ledger });
+  const raidSteps = createRaidSteps({ battle, view, names, ledger, lang, affix });
   const label = ident => ledger.get(ident).name;
   const values = ident => ({ pokemonName: affix(label(ident), positionOf(ident)), pokemonNameWithAffix: affix(label(ident), positionOf(ident)) });
   const say = (key, args) => view.message(text(key, args), {});
@@ -49,12 +51,14 @@ export function createSteps({ battle, view, names, warn, bag, options, run, mode
     ...EXP_KINDS.map(kind => [kind, exp.present]),
     ...(runSteps ? RUN_KINDS.map(kind => [kind, runSteps.present]) : []),
     ...IGNORED.map(kind => [kind, () => {}]),
+    ...(raidSteps ? [...RAID_KINDS.map(kind => [kind, raidSteps.present]), ['turn', raidSteps.turn]] : []),
   ]);
   const ownerOf = event => (bagSteps.usesBagItem(event) ? bagSteps.present : owners.get(event.kind));
 
   const step = async function (item) {
     if (item.cue) return effects.cue(item);
     const event = ledger.observe(readEvent(item));
+    await bagSteps.settle(event);
     await effects.bar(event);
     if (event.kind !== 'move') await reappear(event); // move lines reappear after the "X used Fly!" text (present 'move')
     const owner = ownerOf(event);
@@ -84,7 +88,7 @@ export function createSteps({ battle, view, names, warn, bag, options, run, mode
     if (recalling) {
 
       await Promise.all([sayAlong(player && !previous.partner ? 'battle.playerComeBack' : 'battle.trainerComeBack', { trainerName, pokemonName: previous.name }),
-        view.recall(side)]);
+        view.recall(side, { ball: previous.ball })]);
     }
     if (enemyTrainerTurn) {
       if (!recalling) await view.pause?.(750);
@@ -114,6 +118,7 @@ export function createSteps({ battle, view, names, warn, bag, options, run, mode
         mon: ledger.view({ ...monView(battle, names, other.args[0], other.args[1], other.args[2]) }) }));
       if (encounter) await view.encounter({ kind: 'wild', enemy: { ...mon }, ...(pair.length ? { others: pair } : {}) });
       if (pair.length) await say('battle.multiWildAppeared', { pokemonName1: mon.name, pokemonName2: pair[0].mon.name });
+      else if (battle.storyRaid) await view.message(ownText('own.raidAppeared', { pokemonName: mon.name }, lang)); // no "wild" before a raid boss
       else await bagSteps.wildAppeared(mon);
     } else if (event.joins) {
 
@@ -169,12 +174,14 @@ export function createSteps({ battle, view, names, warn, bag, options, run, mode
       if (zMove) await view.moveBanner?.(positionOf(a[0]), moveName);
 
       const reflected = /^(ability:\s*)?magic\s*(coat|bounce)$/i.test(String(kw.from ?? ''));
-      await view.message(text(reflected ? 'battle.magicCoatActivated' : 'battle.useMove', { ...values(a[0]), moveName }), { hold: 500 });
+      const plays = movePlays(event), onHold = prepareMove(view, battle.dex, event);
+      await view.message(text(reflected ? 'battle.magicCoatActivated' : 'battle.useMove', { ...values(a[0]), moveName }),
+        { hold: 500, ...(onHold ? { onHold } : {}) });
 
       await reappear(event);
 
       const options = event.onSubstitute ? [{ onSubstitute: true }] : [];
-      if (!kw.miss && !kw.still) await view.playMove(id, positionOf(a[0]), isIdent(a[2]) ? positionOf(a[2]) : positionOf(a[0]), ...options);
+      if (plays) await view.playMove(id, positionOf(a[0]), isIdent(a[2]) ? positionOf(a[2]) : positionOf(a[0]), ...options);
       break;
     }
 
@@ -214,7 +221,9 @@ export function createSteps({ battle, view, names, warn, bag, options, run, mode
       if (kind === 'tie' && runSteps?.escaped()) { await view.end({ outcome: 'run' }); break; }
       const winner = winnerSide(battle);
       const outcome = kind === 'tie' || !winner ? 'tie' : winner === 'p1' ? 'win' : 'lose';
-      if (outcome === 'win' && !wild) {
+      const raidEnd = raidSteps?.endText(outcome);
+      if (raidEnd) await view.end({ outcome, text: raidEnd });
+      else if (outcome === 'win' && !wild) {
 
         const said = text('battle.trainerDefeated', { trainerName: foeTrainers });
         await Promise.all([view.showTrainer?.({ ending: true }), view.end({ outcome, text: said })]);
@@ -238,6 +247,7 @@ export function createSteps({ battle, view, names, warn, bag, options, run, mode
 
       if (entry.dynamax) (state.dynamax ??= {})[side] = dynamaxState(battle.dex, entry);
     }
+    if (raidSteps) state.raid = raidSteps.restoreState();
     return state;
   };
   step.abilityShown = ledger.abilityShown;

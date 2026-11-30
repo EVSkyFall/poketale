@@ -8,11 +8,12 @@ import { pokerogueGeometry } from './sprites/pokerogue.js';
 import { iconFrame, iconAtlas } from './ui/party-icons.js';
 import { biomeImages, biomeKey, DEFAULT_BIOME } from './arena.js';
 import { fieldAtlases, atlasJson } from './field-atlases.js';
-import { withRetry, timeLimit, LoadError, TimeoutError } from './retry.js'; // fetch retry, failure kinds
+import { withRetry, timeLimit, missingFile, LoadError, TimeoutError } from './retry.js'; // fetch retry, failure kinds
 import { createImageRoute, DIRECT_ONLY } from './image-route.js'; // direct, else through the host (pictureWays option)
 import { checkTheme, usesLegacyArt, artPalette, recolorPixels } from './ui/theme.js';
 import { langPath, langAtlasKey } from './lang-images.js'; // text images in the view's language
 import { isPlayerSide } from './positions.js';
+import { withBallArt } from './ball-art.js';
 
 export const DEFAULT_ASSET_BASE = 'https://raw.githubusercontent.com/pagefaultgames/pokerogue-assets/37789817134f881da0a038af21991ccc93a66372/';
 export const UI_IMAGES = {
@@ -38,7 +39,29 @@ export const DOUBLE_IMAGES = {
 };
 const PR_SPECIES = { pikachu: '25', gyarados: '130' };
 
-export const SHOWDOWN_TIMEOUT_MS = 20000;
+const SHEET_ADDITIONS = { pb: withBallArt };
+
+export const SHOWDOWN_TIMEOUT_MS = 8000;
+const SHOWDOWN_RETRY_DELAYS = Object.freeze([1000]);
+
+export const SHOWDOWN_DOWN_MS = 5 * 60 * 1000;
+const showdownDown = new Map(); // host -> Date.now() until which it is skipped
+
+function showdownFetch(fetchBytes, url, signal) {
+  const host = new URL(url).host, until = showdownDown.get(host);
+  if (until !== undefined) {
+    if (Date.now() < until) return Promise.reject(new LoadError(`Showdown host down, skipped for ${SHOWDOWN_DOWN_MS / 60000} min: ${url}`));
+    showdownDown.delete(host);
+  }
+  return withRetry(() => timeLimit(fetchBytes(url), SHOWDOWN_TIMEOUT_MS, `Showdown timeout ${SHOWDOWN_TIMEOUT_MS / 1000}s: ${url}`, signal),
+    { signal, delays: SHOWDOWN_RETRY_DELAYS }).then(bytes => {
+    showdownDown.delete(host);
+    return bytes;
+  }, error => {
+    if (!signal.aborted && !missingFile(error)) showdownDown.set(host, Date.now() + SHOWDOWN_DOWN_MS);
+    throw error;
+  });
+}
 
 const HOST_ROUTE_TIMEOUT_MS = 180000;
 
@@ -48,17 +71,20 @@ export function themedPath(theme, path, legacy = LEGACY_UI) {
   return legacy.includes(rest) ? `images/ui/legacy/${rest}` : path;
 }
 
-export function prefetchImages({ assetBase = DEFAULT_ASSET_BASE, theme, biome, lang, pictureWays = DIRECT_ONLY }) {
+export function prefetchImages({ assetBase = DEFAULT_ASSET_BASE, theme, biome, biomeProps, lang, pictureWays = DIRECT_ONLY }) {
   const base = assetBase.endsWith('/') ? assetBase : assetBase + '/', themed = checkTheme(theme);
   const arena = biomeKey(biome) ?? DEFAULT_BIOME;
 
-  return [...Object.values(UI_IMAGES), ...biomeImages(arena).map(([key]) => `images/arenas/${key}.png`)].map(path => base + themedPath(themed, langPath(path, lang)))
-    .filter(src => (pictureWays(src) ?? ['direct'])[0] === 'direct').map(src => {
+  const images = new Map();
+  for (const path of [...Object.values(UI_IMAGES), ...biomeImages(arena, biomeProps).map(([key]) => `images/arenas/${key}.png`)]) {
+    const src = base + themedPath(themed, langPath(path, lang));
+    if (images.has(src) || (pictureWays(src) ?? ['direct'])[0] !== 'direct') continue;
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.src = src;
-    return img;
-  });
+    images.set(src, img);
+  }
+  return images;
 }
 
 function recolored(img, palette) {
@@ -73,14 +99,14 @@ function recolored(img, palette) {
 }
 
 export class Assets {
-  constructor(scene, life, { fetchBytes, assetBase = DEFAULT_ASSET_BASE, spriteSource = 'showdown-ani', spriteStyle = DEFAULT_SPRITE_STYLE, theme, lang, pictureWays = DIRECT_ONLY }) {
+  constructor(scene, life, options) {
+    const { fetchBytes, assetBase = DEFAULT_ASSET_BASE, spriteSource = 'showdown-ani', spriteStyle = DEFAULT_SPRITE_STYLE, theme, lang, pictureWays = DIRECT_ONLY } = options;
     if (!['showdown-ani', 'pokerogue'].includes(spriteSource)) throw new Error(`Unknown spriteSource: ${spriteSource}`);
     this.scene = scene; this.life = life;
     this.theme = checkTheme(theme);
     this.lang = lang;
 
-    this.fetchBytes = url => withRetry(() => timeLimit(fetchBytes(url), SHOWDOWN_TIMEOUT_MS,
-      `Showdown timeout ${SHOWDOWN_TIMEOUT_MS / 1000}s: ${url}`, life.signal), { signal: life.signal });
+    this.fetchBytes = url => showdownFetch(fetchBytes, url, life.signal);
 
     const viaHost = url => withRetry(() => timeLimit(fetchBytes(url), HOST_ROUTE_TIMEOUT_MS,
       `Host fetch timeout ${HOST_ROUTE_TIMEOUT_MS / 1000}s: ${url}`, life.signal), { signal: life.signal });
@@ -88,7 +114,15 @@ export class Assets {
     this.base = assetBase.endsWith('/') ? assetBase : assetBase + '/';
     this.spriteStyle = spriteStyle;
     this.source = spriteSource; this.pending = new Map(); this.mons = new Map(); this.diagnostics = [];
+    this.prefetched = prefetchImages(options);
+    life.signal.addEventListener('abort', this.clearPrefetch, { once: true });
   }
+
+  clearPrefetch = () => {
+    for (const img of this.prefetched.values()) if (!img.complete) img.removeAttribute('src');
+    this.prefetched.clear();
+    this.life.signal.removeEventListener('abort', this.clearPrefetch);
+  };
 
   url(path) { return this.localUrl?.(path) ?? this.base + path; }
 
@@ -96,15 +130,19 @@ export class Assets {
   loadImageOnce(src) {
     return new Promise((resolve, reject) => {
       this.life.check();
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
+      const early = this.prefetched.get(src);
+      this.prefetched.delete(src);
+      if (early?.complete && early.naturalWidth) { resolve(early); return; }
+
+      const pending = early && !early.complete;
+      const img = pending ? early : new Image();
       const clean = () => { clearTimeout(timer); img.onload = img.onerror = null; this.life.signal.removeEventListener('abort', abort); };
       const abort = () => { clean(); img.src = ''; reject(this.life.signal.reason); };
       const timer = setTimeout(() => { clean(); img.src = ''; reject(new TimeoutError(`Image timeout: ${src}`)); }, 30000);
       img.onload = () => { clean(); resolve(img); };
       img.onerror = () => { clean(); reject(new LoadError(`Image load failed: ${src}`)); };
       this.life.signal.addEventListener('abort', abort, { once: true });
-      img.src = src;
+      if (!pending) { img.crossOrigin = 'anonymous'; img.src = src; }
     });
   }
   image(key, path, atlas = VIEW_ATLASES[langAtlasKey(key, this.lang)] ?? VIEW_ATLASES[key]) {
@@ -117,8 +155,9 @@ export class Assets {
     if (!this.pending.has(key)) {
       const promise = this.loadImage(this.url(path)).then(loaded => {
         this.life.check();
-        const img = palette ? recolored(loaded, palette) : loaded;
-        const atlasData = typeof atlas === 'function' ? atlas() : atlas; // an atlas given as a function is built only now (party icons: icon)
+        let img = palette ? recolored(loaded, palette) : loaded;
+        let atlasData = typeof atlas === 'function' ? atlas() : atlas; // an atlas given as a function is built only now (party icons: icon)
+        if (atlasData && SHEET_ADDITIONS[key]) ({ source: img, atlas: atlasData } = SHEET_ADDITIONS[key](img, atlasData));
         if (atlasData) this.scene.textures.addAtlas(key, img, atlasData);
         else this.scene.textures.addImage(key, img);
       }).catch(e => { this.pending.delete(key); throw e; });
@@ -163,12 +202,12 @@ export class Assets {
     return { key, frame };
   }
 
-  async preload(mons, biome, double = false) {
+  async preload(mons, biome, double = false, biomeProps) {
     if (!/^[a-z0-9_]+$/.test(biome)) throw new Error(`Invalid biome: ${biome}`);
     await Promise.all([
       ...Object.entries({ ...UI_IMAGES, ...(double ? DOUBLE_IMAGES : {}) }).map(([key, path]) => this.image(key, path)),
 
-      ...biomeImages(biome).map(async ([key, animated]) => this.image(key, `images/arenas/${key}.png`, animated ? atlasJson((await fieldAtlases()).arenas[key]) : null)),
+      ...biomeImages(biome, biomeProps).map(async ([key, animated]) => this.image(key, `images/arenas/${key}.png`, animated ? atlasJson((await fieldAtlases()).arenas[key]) : null)),
       ...mons.flatMap(mon => [...(mon.side ? [isPlayerSide(mon.side)] : [true, false]).map(back => this.mon(mon, back)), this.icon(mon)]),
     ]);
     this.life.check();

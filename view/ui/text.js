@@ -1,5 +1,5 @@
 // from pokerogue src/ui/text.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/ui/handlers/summary-ui-handler.ts (getStatKey order) @ 7d7da4a8 (AGPL-3.0-only)
 
 import { loadFont as loadEmbeddedFont } from '../fonts.js'; // embedded font
@@ -55,13 +55,34 @@ export function styledText(scene, x, y, str, name, extra = {}) {
   return lineSpacing ? text.setLineSpacing(lineSpacing) : text;
 }
 
+export function unwrappedTextWidth(text, value, maxLines = text.style.maxLines) {
+  const { style, context, padding, scaleX, splitRegExp } = text;
+  if (style.fixedWidth !== 0) return style.fixedWidth * scaleX;
+  const lines = value.split(splitRegExp);
+  const drawn = maxLines > 0 ? Math.min(lines.length, maxLines) : lines.length;
+  let width = 0;
+
+  for (let i = 0; i < drawn; i++) width = Math.max(width, Math.ceil(style.strokeThickness + context.measureText(lines[i]).width));
+  return (width + padding.left + padding.right) * scaleX;
+}
+
+const nameWidth = (text, value) => value === text.text ? text.displayWidth : unwrappedTextWidth(text, value);
+
 export function fitName(text, name, maxWidth) {
   let shown = String(name ?? '');
-  text.setText(shown);
-  while (text.displayWidth > maxWidth && [...shown].length > 1) {
-    shown = `${[...shown].slice(0, shown.endsWith('.') ? -2 : -1).join('').trimEnd()}.`;
-    text.setText(shown);
+  if (shown === text.text && !(text.displayWidth > maxWidth)) return shown;
+  const { style } = text;
+
+  const redraw = style.wordWrap || style.wordWrapWidth || style.wordWrapCallback || text.letterSpacing;
+  if (redraw) text.setText(shown);
+  else style.syncFont(text.canvas, text.context);
+  while ((redraw ? text.displayWidth : nameWidth(text, shown)) > maxWidth) {
+    const chars = [...shown];
+    if (chars.length <= 1) break;
+    shown = `${chars.slice(0, shown.endsWith('.') ? -2 : -1).join('').trimEnd()}.`;
+    if (redraw) text.setText(shown);
   }
+  if (!redraw) text.setText(shown);
   return shown;
 }
 
@@ -100,11 +121,13 @@ function markTexture(scene, gender) {
 
 const tintOf = color => parseInt(String(color).replace('#', ''), 16);
 
-export function addGenderMark(scene, x, y, gender, name, { originY = 0, color, shadow } = {}) {
+export function addGenderMark(scene, x, y, gender, name, { originY = 0, color, shadow, reuse = null } = {}) {
   if (!GENDER_MARK_BATTLE[gender]) return null;
   const st = styleOf(scene, name);
   const top = st.padding.top ?? 0, height = st.size * FONT_LINE + top + (st.padding.bottom ?? 0); // the text's height (text pixels, 6 a game pixel)
   const baseline = Math.floor(y) + (top + st.size * FONT_ASCENT - originY * height) / 6;
+  // Callers only reuse a mark made for the same gender and style.
+  if (reuse) return reuse.setPosition(Math.floor(x), baseline - reuse.height);
   const pixel = st.size / FONT_PIXELS / 6; // game pixels a font pixel
   const { w, h } = markSize(gender, GENDER_MARK_BATTLE), key = markTexture(scene, gender);
   const layer = (dx, dy, tint) => scene.add.container(dx, dy).add(scene.add.image(0, 0, key).setOrigin(0).setScale(pixel).setTint(tintOf(tint)));

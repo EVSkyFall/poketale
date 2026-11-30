@@ -1,5 +1,5 @@
 {
-  "_note": "호환 봇 리그 마일스톤의 낱말. 한국어·영어 이름은 data/badges.json 에 있고, 여기에는 일본어 이름(칸 번호 → 이름)과 이름 뒤에 붙는 말(언어마다 [한국어, 영어, 일본어])만 둔다. 봇이 메시지 끝에 붙이는 [Event Log: 🏆 <이름+붙는 말>] 줄을 읽는 데만 쓰고 우리 화면에 그리지 않는 낱말이라 글꼴 조각이 읽는 표 밖에 둔다 (tools/build-font.mjs). 쓰는 곳: story/badges.mjs",
+  "_note": "호환 봇 리그 마일스톤의 낱말. 한국어·영어 이름은 data/badges.json 에 있고, 여기에는 일본어 이름(칸 번호 → 이름)과 이름 뒤에 붙는 말(언어마다 [한국어, 영어, 일본어])만 둔다. 봇이 메시지 끝에 붙이는 [Event Log: 🏆 <이름+붙는 말>] 줄을 읽는 데만 쓰고 우리 화면에 그리지 않는 낱말이라 글꼴 조각이 읽는 표 밖에 둔다 (tools/build-font.mjs). 쓰는 곳: story/badges.mjs. also = 칸이 없는 배지(Z-A 로얄 랭크 - data/badges.json kind rank)의 다른 표기: 우리 변경 블록 badge 칸만 읽음 (호환 봇은 이 배지를 기록하지 못해 그 채팅에서도 우리 칸이 받음)",
   "suffix": {
     "gym": [" 획득", " Obtained", "獲得"],
     "trial": [" 통과", " Cleared", "クリア"],
@@ -8,6 +8,15 @@
     "rank": [" 달성", " Achieved", "達成"]
   },
   "rankSlots": [89],
+  "also": {
+    "kalosza-f": ["F랭크", "F Rank", "Z-A 로얄 랭크 F", "Z-A Royale Rank F", "로얄 랭크 F", "Royale Rank F", "ランクF"],
+    "kalosza-e": ["E랭크", "E Rank", "Z-A 로얄 랭크 E", "Z-A Royale Rank E", "로얄 랭크 E", "Royale Rank E", "ランクE"],
+    "kalosza-d": ["D랭크", "D Rank", "Z-A 로얄 랭크 D", "Z-A Royale Rank D", "로얄 랭크 D", "Royale Rank D", "ランクD"],
+    "kalosza-c": ["C랭크", "C Rank", "Z-A 로얄 랭크 C", "Z-A Royale Rank C", "로얄 랭크 C", "Royale Rank C", "ランクC"],
+    "kalosza-b": ["B랭크", "B Rank", "Z-A 로얄 랭크 B", "Z-A Royale Rank B", "로얄 랭크 B", "Royale Rank B", "ランクB"],
+    "kalosza-a": ["A랭크", "A Rank", "Z-A 로얄 랭크 A", "Z-A Royale Rank A", "로얄 랭크 A", "Royale Rank A", "ランクA"],
+    "kalosza-final": ["Z-A 로얄 최종전", "Z-A 로얄 결승", "Z-A Royale Final", "Z-A Royale Finals", "Z-A 로얄 우승", "Z-A Royale Champion", "Z-A 로얄 챔피언"]
+  },
   "ja": {
     "1": "グレーバッジ", "2": "ブルーバッジ", "3": "オレンジバッジ", "4": "レインボーバッジ", "5": "ピンクバッジ", "6": "ゴールドバッジ", "7": "クリムゾンバッジ", "8": "グリーンバッジ", "9": "カントー チャンピオン",
     "10": "ウイングバッジ", "11": "インセクトバッジ", "12": "レギュラーバッジ", "13": "ファントムバッジ", "14": "ショックバッジ", "15": "スチールバッジ", "16": "アイスバッジ", "17": "ライジングバッジ", "18": "ジョウト チャンピオン",

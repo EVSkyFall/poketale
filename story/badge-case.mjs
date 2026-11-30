@@ -1,19 +1,23 @@
-import { BADGES, earnedBadges, withBadge, recordOf, badgePicture, isTrial, isChampion, inLang, badgeById, badgeCount, shownRegions, PRE_STORY } from './badges.mjs';
+import { BADGES, earnedBadges, withBadge, recordOf, badgePicture, isTrial, isChampion, inLang, badgeById, shownRegions, setsReached, PRE_STORY } from './badges.mjs';
 import { say } from './screen-text.mjs';
 
 const fromBot = state => !!state?.league;
 
-export function badgeCaseModel(state, lang, { gym = null, debug = false, locked = false, icon, monLabel }) {
+export function badgeCaseModel(state, lang, { gym = null, debug = false, locked = false, icon, monLabel, games = {} }) {
   const earned = new Set(earnedBadges(state));
   const pic = badge => {
     const where = badgePicture(badge);
     return where.item ? { icon: icon(where.item) } : where;
   };
   const row = badge => ({ id: badge.id, name: inLang(badge.name, lang), earned: earned.has(badge.id), champion: isChampion(badge), pic: pic(badge) });
+
+  const sets = setsReached(state, games);
+  const setRow = ({ set, badge }) => ({ set, name: say(lang, `badge.set.${set}`), earned: !!badge, rank: badge?.end ? null : badge?.rank ?? null, end: !!badge?.end });
   const regions = shownRegions(state?.league?.era ?? null).map(region => {
     const rows = BADGES.filter(badge => badge.region === region.id).map(row);
     const badges = rows.filter(r => !r.champion);
-    return { id: region.id, name: inLang(region.name, lang), count: badges.filter(r => r.earned).length, total: badges.length, rows };
+    return { id: region.id, name: inLang(region.name, lang), count: badges.filter(r => r.earned).length, total: badges.length,
+      rows: [...rows, ...sets.filter(s => s.of === region.id).map(setRow)] };
   });
   const badge = gym && badgeById(gym.id);
   let open = null;
@@ -26,7 +30,7 @@ export function badgeCaseModel(state, lang, { gym = null, debug = false, locked 
       party: record?.party?.length ? record.party.map(monLabel).join(' · ') : null, shine: gym.shine ?? 0,
       grant: debug && !fromBot(state) ? { earned: earned.has(badge.id), off: locked } : null };
   }
-  return { count: badgeCount(state), total: regions.reduce((sum, region) => sum + region.total, 0), regions, open };
+  return { count: regions.reduce((sum, region) => sum + region.count, 0), total: regions.reduce((sum, region) => sum + region.total, 0), regions, open };
 }
 
 function neighbours(badge) {

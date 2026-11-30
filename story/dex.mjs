@@ -1,7 +1,7 @@
 import LISTS from '../data/dex-lists.json' with { type: 'json' };
 import { dexEntries, dexEntry } from '../names/dex.js';
 import { BADGES, isChampion, readLeague, knownUnovaEra, PRE_STORY } from './badges.mjs';
-import { latestStatus } from './compat.mjs';
+import { sceneAt } from './scene.mjs';
 import { isEgg } from './state.mjs';
 import { displayName, spriteIdOf } from '../engine/mon.mjs';
 import { say } from './screen-text.mjs';
@@ -31,7 +31,7 @@ export const dexList = key => { const now = dexKey(key); return now === NATIONAL
 
 export const REGION_DEXES = Object.freeze({
   kanto: ['kanto'], johto: ['johto'], hoenn: ['hoenn'], sinnoh: ['sinnoh'], unova: ['unova'], unova2: ['unova'],
-  kalos: ['kalos'], alola: ['alola'], galar: ['galar'], paldea: ['paldea'],
+  kalos: ['kalos'], kalosza: ['lumiose'], alola: ['alola'], galar: ['galar'], paldea: ['paldea'],
 });
 
 const SEEN_ONLY = new Map(LISTS.seenOnly.map(d => [d.key, Object.freeze([...d.list])]));
@@ -61,8 +61,9 @@ export function preStoryRegions(chat) {
 }
 
 export function dexHome(chat, compat) {
-  if (!compat) return null;
-  return HOME[latestStatus(chat)?.region] ?? 'kanto';
+  const scene = sceneAt(chat);
+  if (!compat && !scene.ours) return null;
+  return HOME[scene.latest()?.region] ?? (compat ? 'kanto' : null);
 }
 
 const numsCache = new WeakMap();

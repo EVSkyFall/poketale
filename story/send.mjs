@@ -4,6 +4,7 @@ import { storyOoc, sentFormat, RESULT_LINE_RE } from './prompts.mjs';
 import { outcomeOf } from './outcome.mjs';
 import { hashKey, findTags, findMarks } from './blocks.mjs';
 import { say } from './screen-text.mjs';
+import { guideShows } from './guide.mjs';
 
 // What the plugin puts in a message besides OOC: action tags, marks, and a result line with its tag
 const RESULT_WITH_TAG = new RegExp(String.raw`${RESULT_LINE_RE.source}(?=\s*<pkb#)`, 'g');
@@ -25,12 +26,12 @@ function legacyEnd(log, upto) {
   return next < 0 ? log.length : next;
 }
 
-export function sendRange({ sent = { upto: -1 }, log = [], to = log.length, ended = false, dex = null }) {
+export function sendRange({ sent = { upto: -1 }, log = [], to = log.length, ended = false, dex = null, illusions = null }) {
   const first = !(sent?.count > 0 || sent?.upto >= 0);
   const from = first ? 0 : Number.isInteger(sent?.logEnd) ? sent.logEnd : legacyEnd(log, sent?.upto);
   const end = Math.min(Math.max(to ?? 0, 0), log.length);
   if (ended && sent?.ended && from >= end) return null; // everything already sent
-  const read = readLog(log, { from, to: end, dex });
+  const read = readLog(log, { from, to: end, dex, illusions });
   if (!hasEvents(read) && !(ended && !sent?.ended)) return null; // the end (result) of a finished battle is sent once even with no new events
   return { from, to: end, first, read };
 }
@@ -47,15 +48,20 @@ export function screenSlice(lines = [], hp = [], from = 0, to = lines.length, en
   return out;
 }
 
+export const illusionsOf = source => source?.illusions ?? source?.result?.illusions ?? null;
+
 export function buildOoc(format, source, range, { screenFrom = 0, screenTo, lang = 'ko', en = null, guide = false } = {}) {
   const ended = !!source.result;
   const form = sentFormat(format, ended);
 
-  const whole = form === 'result' && Array.isArray(source.log) ? readLog(source.log) : null;
+  const whole = form === 'result' && Array.isArray(source.log) ? readLog(source.log, { illusions: illusionsOf(source) }) : null;
   const text = storyOoc(form, { battle: source.battle, own: source.own ?? null, result: source.result, ended, first: range.first, read: range.read, whole,
     screen: screenSlice(source.screen ?? [], source.screenHp ?? [], screenFrom, screenTo, ended), stage: source.stage, lang, en });
   const span = turnSpan(range.read);
-  return { text, info: { battle: source.key ?? '', turns: span ? [span.fromTurn, span.toTurn] : null, result: ended ? outcomeOf(source.result) : '', ...(guide ? { form } : {}) } };
+
+  const shows = guide ? guideShows(range.read, { raid: !!source.raid && ended }) : '';
+  return { text, info: { battle: source.key ?? '', turns: span ? [span.fromTurn, span.toTurn] : null, result: ended ? outcomeOf(source.result) : '', ...(guide ? { form } : {}),
+    ...(shows ? { shows } : {}) } };
 }
 
 export function newUuid(crypto = globalThis.crypto) {

@@ -13,15 +13,32 @@ const NUMBERED = new Set(['party', 'allied', 'opposing']);
 
 export const COMPAT_VAR = 'pkb_compat';
 
+export const OTHER_BOT_VAR = 'pkb_other_bot';
+
+export const otherBotMark = chat => chat?.scriptstate?.[`$${OTHER_BOT_VAR}`] === '1';
+
+let botJudgement = () => null;
+
+export const useBotJudgement = judge => { botJudgement = judge ?? (() => null); };
+/** The bot judgement of the chat: true | false | null (not read yet) */
+export const botJudged = chat => botJudgement(chat) ?? null;
+
+export const otherBotChat = chat => botJudged(chat) ?? otherBotMark(chat);
+
 export const GYM_REWARD_LINE = '- When {{user}} wins a Gym battle, island trial or grand trial, the Gym Leader, captain or kahuna also hands over what they give in the games, such as a TM or a Z-Crystal; record it in a Change Block.';
 
 export const GYM_ENTRY_MARK = 'qualifies a challenger for its Pokémon League';
 
-export const compatEntries = gymMark => Object.freeze([
+export const STRENGTH_VAR = 'pkb_strength';
+
+export const COMPAT_STRENGTH = Object.freeze({ name: '🔴 Pokémon Battles', from: '### Battle Strength Scaling', to: "- Ordinary wild Pokémon do not scale to {{user}}'s party." });
+
+export const compatEntries = (gymMark, strength = COMPAT_STRENGTH) => Object.freeze([
   { name: '👾 Pokémon Status', lines: ['party', 'allied', 'opposing'] },
   { name: '💻 Pokémon Storage', lines: ['storageAdd', 'storageRemove'] },
   { name: '📣 Battle Intention', lines: ['intention'] },
   { name: 'General Challenge and League', add: GYM_REWARD_LINE, mark: gymMark },
+  ...(strength ? [{ name: strength.name, part: Object.freeze({ from: strength.from, to: strength.to }), mark: strength.from }] : []),
 ].map(entry => Object.freeze({
   ...entry, lines: Object.freeze(entry.lines ?? []),
   mark: entry.lines ? `[${COMPAT_LINES[entry.lines[0]]}` : entry.mark || null,
@@ -244,11 +261,39 @@ export function addLine(content, line) {
   return `${removeAdded(text)}${block}`;
 }
 
+const PART_OPEN = `{{#when::keep::{{getvar::${STRENGTH_VAR}}}::isnot::1}}`;
+
+function partAt(text, { from, to }) {
+  const first = text.indexOf(from);
+  const last = first < 0 ? -1 : text.indexOf(to, first);
+  if (last < 0) return null;
+  const end = text.indexOf('\n', last + to.length);
+  return [text.lastIndexOf('\n', first) + 1, end < 0 ? text.length : end];
+}
+/** Whether the part is wrapped (wrapPart) */
+export const partWrapped = content => String(content ?? '').includes(`${PART_OPEN}\n`);
+
+export function wrapPart(content, part) {
+  const text = String(content ?? '');
+  const at = partWrapped(text) ? null : partAt(text, part);
+  return at ? `${text.slice(0, at[0])}${PART_OPEN}\n${text.slice(...at)}\n${CLOSE}${text.slice(at[1])}` : text;
+}
+/** wrapPart undone: the bot's text byte for byte */
+export function unwrapPart(content) {
+  const text = String(content ?? '');
+  const open = text.indexOf(`${PART_OPEN}\n`);
+  const close = open < 0 ? -1 : text.indexOf(`\n${CLOSE}`, open);
+  if (close < 0) return text;
+  return text.slice(0, open) + text.slice(open + PART_OPEN.length + 1, close) + text.slice(close + CLOSE.length + 1);
+}
+
 /** One entry's edit (COMPAT_ENTRIES): on = put in / off = taken out */
-const edit = (want, content, on) => (want.add ? (on ? addLine(content, want.add) : removeAdded(content)) : on ? wrap(content) : unwrap(content));
+const edit = (want, content, on) => (want.part ? (on ? wrapPart(content, want.part) : unwrapPart(content))
+  : want.add ? (on ? addLine(content, want.add) : removeAdded(content)) : on ? wrap(content) : unwrap(content));
 
 function find(lore, want, taken) {
-  const free = (entry, i) => !taken.has(i) && typeof entry?.content === 'string';
+
+  const free = (entry, i) => !taken.has(i) && typeof entry?.content === 'string' && (!want.part || partWrapped(entry.content) || !!partAt(entry.content, want.part));
   let at = lore.findIndex((entry, i) => free(entry, i) && entry.comment === want.name);
   if (at < 0 && want.mark) at = lore.findIndex((entry, i) => free(entry, i) && entry.content.includes(want.mark));
   return at;
@@ -308,11 +353,17 @@ const REGION_WORDS = wordTable(STATUS_WORDS.regions);
 
 export const readRegion = text => wordIn(REGION_WORDS, text);
 
+export const readWeather = text => wordIn(WEATHER_WORDS, text);
+
+export const KNOWN_REGIONS = Object.freeze(Object.entries(STATUS_WORDS.regions).map(([id, [word]]) => Object.freeze({ id, name: word.charAt(0).toUpperCase() + word.slice(1) })));
+
 const blockPlaces = Object.entries(storyNames.biomes).reduce((groups, [word, biome]) => ({ ...groups, [biome]: [...groups[biome] ?? [], word] }), {});
 const morePlaces = STATUS_WORDS.places;
 const PLACE_WORDS = wordTable(Object.fromEntries([...new Set([...Object.keys(blockPlaces), ...Object.keys(morePlaces)])]
   .map(biome => [biome, [...blockPlaces[biome] ?? [], ...morePlaces[biome] ?? []]])));
 const TIME_WORDS = wordTable(STATUS_WORDS.times);
+
+export const readPlaceWord = text => wordIn(PLACE_WORDS, text);
 
 const timeWordIn = text => String(text).split(/\d+/).map(piece => wordIn(TIME_WORDS, piece)).find(Boolean) ?? null;
 
@@ -354,6 +405,7 @@ export function readStatusWindow(inner) {
     place: ['area', 'site', 'location'].map(key => (fields[key] ? wordIn(PLACE_WORDS, fields[key]) : null)).find(Boolean) ?? null,
     location: fields.location ?? null,
     site: fields.site ?? null,
+    area: fields.area ?? null,
     date: fields.date ?? null,
     money: Number.isSafeInteger(money) ? money : null,
     indoors,
@@ -385,9 +437,9 @@ export function latestStatus(chat, upto = Infinity) {
   return null;
 }
 
-export const bagMoney = (chat, compat, state = null) => (compat ? statusMoney(chat) : OWN_MONEY_SHOWN ? state?.money ?? null : null);
+export const bagMoney = (chat, compat, state = null) => (compat ? statusMoney(chat) : ownMoneyShown(state) ? state.money : null);
 
-export const OWN_MONEY_SHOWN = false;
+export const ownMoneyShown = state => state?.wallet === true && Number.isFinite(state?.money);
 
 export const statusMoney = (chat, upto = Infinity) => statusMoneyAt(chat, upto)?.money ?? null;
 

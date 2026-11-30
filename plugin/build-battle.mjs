@@ -4,9 +4,9 @@ import { buildBattle } from '../build/plugins.mjs';
 
 const result = await buildBattle();
 const code = `//@name poke_battle
-//@display-name PokéTale 0.1.0
+//@display-name PokéTale 0.1.1
 //@api 3.0
-//@version 0.1.0
+//@version 0.1.1
 //@update-url https://raw.githubusercontent.com/TodayIto/poketale/main/dist/poke-battle.js
 ` + result.code;
 mkdirSync('dist', { recursive: true });

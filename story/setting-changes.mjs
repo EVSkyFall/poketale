@@ -1,11 +1,11 @@
 import { readStored, isRecord, isUnreadable } from './stored.mjs';
 import { failed } from './failure.mjs';
-import { importPlace, anchorAtEnd } from './import.mjs';
+import { importPlace, anchorAtEnd } from './anchor.mjs';
 import { isExpRate } from '../engine/exp.mjs';
 import { TRADE_EVOLUTIONS, ABSENT_TRADE_EVOLUTION } from '../engine/evolution.mjs';
 import { RULE_IDS, DEFAULT_RULE } from '../engine/rules.mjs';
-import { ITEM_EFFECTS_READY } from './item-effects.mjs';
 import { ITEM_NAMES_SINCE } from './items.mjs';
+import { withChatRules } from './chat-rules.mjs';
 
 export const SETTING_CHANGES_VAR = '$pkb_setting_changes';
 
@@ -21,29 +21,53 @@ const FOLD_SETTINGS = Object.freeze(Object.keys(FOLDED));
 /** A rule's values (RULES): off before its point, on from it */
 const FROM_NOW = Object.freeze({ old: false, now: true });
 
-export const RULES = Object.freeze({ startFull: FROM_NOW, officialKo: FROM_NOW, aiFormNames: FROM_NOW, ...(ITEM_EFFECTS_READY ? { itemTags: FROM_NOW } : {}),
+export const RULES = Object.freeze({ startFull: FROM_NOW, officialKo: FROM_NOW, aiFormNames: FROM_NOW, itemTags: FROM_NOW,
   boxHeal: FROM_NOW, foeLooks: FROM_NOW, trainerColors: FROM_NOW, mobStyles: FROM_NOW, duskLycanroc: FROM_NOW, blockEdges: FROM_NOW,
   levelSpellings: FROM_NOW, friendshipSv: FROM_NOW, battleRegion: FROM_NOW, wildHiddenAbility: FROM_NOW, fishChain: FROM_NOW, formNames009: FROM_NOW, partnerLock: FROM_NOW, everstoneWaiting: FROM_NOW,
   keyStoneMega: FROM_NOW, zCrystalShare: FROM_NOW, zMoveWord: FROM_NOW, ultraBurstWord: FROM_NOW, namedTitles: FROM_NOW, namedJapanese: FROM_NOW, gmaxFactor: FROM_NOW, dynamaxWord: FROM_NOW, ...Object.fromEntries(Object.keys(ITEM_NAMES_SINCE).map(name => [name, FROM_NOW])),
-  regionMachines: FROM_NOW, genEvolve010: FROM_NOW, genStats010: FROM_NOW, metGen010: FROM_NOW, catchTera010: FROM_NOW, discTeach010: FROM_NOW, discStoryItem010: FROM_NOW, shopTown010: FROM_NOW, hatchOnScreen010: FROM_NOW });
+  regionMachines: FROM_NOW, genEvolve010: FROM_NOW, genStats010: FROM_NOW, metGen010: FROM_NOW, catchTera010: FROM_NOW, discTeach010: FROM_NOW, discStoryItem010: FROM_NOW, shopTown010: FROM_NOW, hatchOnScreen010: FROM_NOW,
+  discNext011: FROM_NOW, addBall011: FROM_NOW, shopDays011: FROM_NOW, shopTownField011: FROM_NOW, zoneBlock011: FROM_NOW, fishBand011: FROM_NOW,
+
+  fishJunk011: FROM_NOW,
+
+  wildLevel011: FROM_NOW,
+
+  champPoints011: FROM_NOW,
+
+  gimmickRows011: FROM_NOW, discOrigin011: FROM_NOW, dmaxBoss011: FROM_NOW,
+
+  regionNone011: FROM_NOW,
+
+  raidBlock011: FROM_NOW,
+
+  battleShape011: FROM_NOW,
+
+  sceneFields011: FROM_NOW, badgeField011: FROM_NOW,
+
+  placeTerrain011: FROM_NOW,
+
+  eraAbilities: FROM_NOW,
+
+  editedImports: FROM_NOW,
+
+  metOrigin011: FROM_NOW,
+
+  wallet011: FROM_NOW });
 const RULE_NAMES = Object.freeze(Object.keys(RULES));
 
 export const ruleValues = ctx => Object.fromEntries(RULE_NAMES.map(name => [name, ctx?.[name] ?? RULES[name].now]));
 
 export const foldValues = ctx => ({ ...foldSettings(ctx), ...ruleValues(ctx) });
 
-const SWITCHED_OFF = ITEM_EFFECTS_READY ? [] : ['itemTags'];
-const KNOWN = Object.freeze([...RULE_NAMES, ...SWITCHED_OFF]);
-
 const FIRST_RULES = Object.freeze(['startFull', 'officialKo']);
 
-const ruleShape = rules => isRecord(rules) && Object.entries(rules).every(([name, mark]) => !KNOWN.includes(name) || (isRecord(mark) && typeof mark.time === 'number'
+const ruleShape = rules => isRecord(rules) && Object.entries(rules).every(([name, mark]) => !RULE_NAMES.includes(name) || (isRecord(mark) && typeof mark.time === 'number'
   && (mark.at === null || isRecord(mark.at))));
 /** The names of a rules field this plugin does not know, as they are */
-const unknownOf = rules => Object.fromEntries(Object.entries(rules ?? {}).filter(([name]) => !KNOWN.includes(name)));
+const unknownOf = rules => Object.fromEntries(Object.entries(rules ?? {}).filter(([name]) => !RULE_NAMES.includes(name)));
 
 const placeRules = (marks, value) => {
-  const known = Object.entries(marks).filter(([name]) => KNOWN.includes(name));
+  const known = Object.entries(marks).filter(([name]) => RULE_NAMES.includes(name));
   const more = { ...unknownOf(value?.rulesMore), ...Object.fromEntries(known.filter(([name]) => !FIRST_RULES.includes(name))) };
   return { rules: { ...unknownOf(value?.rules), ...Object.fromEntries(known.filter(([name]) => FIRST_RULES.includes(name))) }, ...(Object.keys(more).length ? { rulesMore: more } : {}) };
 };
@@ -85,7 +109,9 @@ export function recordSettingChange(chat, settings, { now = Date.now() } = {}) {
 
   const marks = { ...rules, ...Object.fromEntries(missing.map(name => [name, { time: now, at: messages.length ? anchorAtEnd(messages) : null }])) };
   chat.scriptstate ??= {};
-  chat.scriptstate[SETTING_CHANGES_VAR] = JSON.stringify({ v: 1, changes: [...changes, ...(messages.length && Object.keys(before).length ? [changeAtEnd(messages, before, now)] : [])],
+
+  const change = Object.keys(before).length && (messages.length || status === 'ok');
+  chat.scriptstate[SETTING_CHANGES_VAR] = JSON.stringify({ v: 1, changes: [...changes, ...(change ? [changeAtEnd(messages, before, now)] : [])],
     ...(Object.keys(stored).length ? { values: stored } : {}), ...placeRules(marks, value) });
   return true;
 }
@@ -109,23 +135,38 @@ function rulesIn(messages, rules) {
 
 export function settingsAt(chat, ctx) {
   const messages = chat?.message ?? [];
-  const now = foldSettings(ctx);
-  const { changes: kept, values, rules } = readSettingChanges(chat);
+  const now = foldSettings(withChatRules(chat, ctx));
+  const { status, changes: kept, values, rules } = readSettingChanges(chat);
 
-  const behind = values && messages.length ? behindOf(values, ctx) : {};
-  const changes = Object.keys(behind).length ? [...kept, changeAtEnd(messages, behind, 0)] : kept;
+  const behind = values && (messages.length || status === 'ok') ? behindOf(values, withChatRules(chat, ctx)) : {};
+  const changes = Object.keys(behind).length ? [...kept, changeAtEnd(messages, behind, Infinity)] : kept;
   const ruleAt = rulesIn(messages, rules);
   const valueAt = changedValuesAt(messages, changes, now);
-  return (i, time) => ({ ...valueAt(i), ...ruleAt(i, time) });
+
+  return (i, time) => { const marks = ruleAt(i, time); return { ...valueAt(i, time, !!marks.editedImports), ...marks }; };
+}
+
+export const changePlace = (messages, change) => (change.at === null || (change.at?.index === -1 && change.at.chatId == null) ? -Infinity : importPlace(messages, change));
+
+export function orderedPlaces(messages, changes) {
+  const places = changes.map(change => changePlace(messages, change));
+  let later = Infinity;
+  for (let k = places.length - 1; k >= 0; k--) if (places[k] > -Infinity) later = places[k] = Math.min(places[k], later);
+  return places;
+}
+
+export function madeBy(place, changeTime, i, time, timed) {
+  const timing = timed && typeof time === 'number' && typeof changeTime === 'number';
+  if (place === -Infinity) return timing && i === -1 ? time >= changeTime : true;
+  return timing && i === place ? time >= changeTime : i > place;
 }
 
 export function changedValuesAt(messages, changes, now) {
   const names = Object.keys(now);
   if (!changes.length) return () => ({ ...now });
-  const places = changes.map(change => importPlace(messages, change));
-  for (let k = places.length - 2; k >= 0; k--) places[k] = Math.min(places[k], places[k + 1]);
-  return i => Object.fromEntries(names.map(name => {
-    const k = changes.findIndex((change, n) => places[n] >= i && Object.hasOwn(change.before, name));
+  const places = orderedPlaces(messages, changes);
+  return (i, time, timed = false) => Object.fromEntries(names.map(name => {
+    const k = changes.findIndex((change, n) => !madeBy(places[n], change.time, i, time, timed) && Object.hasOwn(change.before, name));
     return [name, k < 0 ? now[name] : changes[k].before[name]];
   }));
 }

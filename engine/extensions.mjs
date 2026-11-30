@@ -10,11 +10,13 @@ import { installField } from './field.mjs';
 import { installFriendship } from './friendship.mjs';
 import { installCounts } from './counts.mjs';
 import { installUsedMoves } from './used-moves.mjs';
-import { allowRayquazaMega, blockZMoves, blockUltraBurst, blockMegaEvo, blockTerastallize, allowDynamax, crownMoves, keepFormTypes, keepFormOnSwitch, startedGimmicks, sayQuietFailures } from './showdown-compat.mjs';
+import { allowRayquazaMega, blockRayquazaMega, blockZMoves, blockUltraBurst, blockMegaEvo, blockTerastallize, allowTerastallize, allowDynamax, blockDynamax, oldGenMoveForms, crownMoves, keepFormTypes, keepFormOnSwitch, startedGimmicks, sayQuietFailures } from './showdown-compat.mjs';
 import { installEraGimmicks, keepStoryGenders } from './era-gimmicks.mjs';
 import { runLaterMoves } from './later-moves.mjs';
+import { installRaid, raidResult } from './raid.mjs';
+import { installIllusions, illusionResult } from './illusions.mjs';
 import { formItems, teraForm, toID } from './mon.mjs';
-import { genHas, ruleGen, battleRuleGen, generationOf } from './generation.mjs';
+import { ruleGen, generationOf, battleHas } from './generation.mjs';
 
 export const EXTENSIONS = [
 
@@ -26,26 +28,42 @@ export const EXTENSIONS = [
 		if (spec) {
 			const gen = ruleGen(spec);
 			if (gen != null) battle.storyRuleGen = gen;
-		}
-		const gen = battleRuleGen(battle);
-		if (gen == null) return;
-		if (!genHas(gen, 'mega')) blockMegaEvo(battle);
-		if (!genHas(gen, 'z')) blockZMoves(battle);
-		if (!genHas(gen, 'ultra')) blockUltraBurst(battle);
-		if (!genHas(gen, 'tera')) blockTerastallize(battle);
-	}, keys: ['storyRuleGen'], copy: 'reapply' },
 
-	{ name: 'rayquaza-mega', at: 'create', install: (sim, battle) => { if (battle.gen === 9 && genHas(battleRuleGen(battle), 'mega')) allowRayquazaMega(battle); }, keys: [], copy: 'reapply' },
+			if (Array.isArray(spec.gimmicksOpen)) battle.storyGimmicks = [...spec.gimmicksOpen];
+		}
+		if (battle.storyRuleGen == null && !Array.isArray(battle.storyGimmicks)) return;
+		if (!battleHas(battle, 'mega')) blockMegaEvo(battle);
+		if (!battleHas(battle, 'z')) blockZMoves(battle);
+		if (!battleHas(battle, 'ultra')) blockUltraBurst(battle);
+		if (!battleHas(battle, 'tera')) blockTerastallize(battle);
+
+		else if (Array.isArray(battle.storyGimmicks)) allowTerastallize(battle);
+		if (Array.isArray(battle.storyGimmicks) && !battle.storyGimmicks.includes('dynamax')) blockDynamax(battle);
+
+		if (Array.isArray(battle.storyGimmicks) && ['z', 'dynamax'].some(g => battle.storyGimmicks.includes(g))) oldGenMoveForms(battle);
+	}, keys: ['storyRuleGen', 'storyGimmicks'], copy: 'reapply' },
+
+	{ name: 'rayquaza-mega', at: 'create', install: (sim, battle) => {
+		if (!battleHas(battle, 'mega')) return;
+		if (battle.gen === 9 || (battle.gen === 8 && Array.isArray(battle.storyGimmicks))) allowRayquazaMega(battle);
+		else if (battle.gen < 6 && Array.isArray(battle.storyGimmicks)) blockRayquazaMega(battle);
+	}, keys: [], copy: 'reapply' },
 
 	{ name: 'dynamax', at: 'create', install: (sim, battle) => {
-		if (battle.gen >= 8 && genHas(battleRuleGen(battle), 'dynamax')) allowDynamax(battle);
+		if ((battle.gen >= 8 || Array.isArray(battle.storyGimmicks)) && battleHas(battle, 'dynamax')) allowDynamax(battle);
 	}, keys: [], copy: 'reapply' },
+
+	{ name: 'raid', at: 'create', install: (sim, battle, { raid }) => installRaid(battle, raid), keys: ['storyRaid'], copy: 'reapply',
+		fields: ['raid'], result: raidResult },
 
 	{ name: 'quiet-failures', at: 'create', install: (sim, battle) => sayQuietFailures(battle), keys: [], copy: 'reapply' },
 
 	{ name: 'later-moves', at: 'create', install: (sim, battle) => runLaterMoves(battle), keys: [], copy: 'reapply' },
 
 	{ name: 'era-gimmicks', at: 'create', install: (sim, battle, { spec }) => installEraGimmicks(battle, spec), keys: ['storyEraGimmicks'], copy: 'reapply' },
+
+	{ name: 'illusions', at: 'create', install: (sim, battle) => installIllusions(battle), keys: ['storyIllusions'], copy: 'strip',
+		fields: ['illusions', 'disguised'], result: illusionResult },
 
 	{ name: 'used-moves', at: 'create', install: (sim, battle) => installUsedMoves(battle), keys: [], copy: 'keep' },
 	{ name: 'winner', at: 'create', install: (sim, battle) => installWinner(battle), keys: ['storyWinner'], copy: 'keep',

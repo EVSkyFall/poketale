@@ -1,0 +1,29 @@
+{
+  "pokeapi": {
+    "repository": "https://github.com/PokeAPI/pokeapi",
+    "commit": "2bf639e5572812a67d2b94903fdcb9d095f5aeb2",
+    "path": "data/v2/csv",
+    "license": "BSD-3-Clause - data/sources/pokeapi/LICENSE.md"
+  },
+  "shared": "encounter_slots·location_areas·locations·encounter_condition_values 는 낚시 원본(data/sources/fishing, 같은 커밋)을, pokemon 표는 data/sources/pokeapi 를 같이 씀",
+  "files": [
+    "encounters.dens.csv",
+    "encounter_condition_value_map.dens.csv"
+  ],
+  "sha256": {
+    "encounters.dens.csv": "790aa15db18b6ea1ba2c020cdc388d4074b27362a6fc3b9d81997cf91d494c53",
+    "encounter_condition_value_map.dens.csv": "11300460a6b034b10a520ac218251a8288a238a552e2401c305713c51714fd32"
+  },
+  "derived": {
+    "encounters.dens.csv": {
+      "from": "encounters.csv",
+      "sha256_of_source": "93ba8853ac871719d230a6406c91f8418754fdc773f2f4b9f476007f743b4955",
+      "rule": "encounter_slot 의 방법이 max-raid(61)인 줄만. 줄 내용은 그대로"
+    },
+    "encounter_condition_value_map.dens.csv": {
+      "from": "encounter_condition_value_map.csv",
+      "sha256_of_source": "e7e566eb07f53aab34065869a245359cc8c0313ca97872de5fd07d1867a46c7a",
+      "rule": "encounters.dens.csv 에 있는 encounter_id 의 줄만. 줄 내용은 그대로"
+    }
+  }
+}

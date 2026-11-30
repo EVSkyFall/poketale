@@ -6,9 +6,11 @@ import { dropOocs } from './chat.mjs';
 import { COMPAT_LINES, COMPAT_LINE_RE, COMPAT_FIELD_SEP, compatHead, compatFold, dropTaken } from './compat.mjs';
 import { readStored, isRecord, isUnreadable } from './stored.mjs';
 import { ruleNote, ruleError, refusal, failed } from './failure.mjs';
-import { clone, fillSet, rngFor, newMon, uniqueUid, hpFromPercent, hpPercentOf, markDex, toID, maxHp, healParty, friendshipOf, isEgg, tidyBreeding, stateFormat, dropStoppedEvolution } from './state.mjs';
+import { clone, fillSet, rngFor, newMon, uniqueUid, hpFromPercent, hpPercentOf, markDex, toID, maxHp, healParty, friendshipOf, isEgg, tidyBreeding, stateFormat, dropStoppedEvolution, abilityAs } from './state.mjs';
+import { ruleValues } from './setting-changes.mjs';
 import { FRIENDSHIP_MAX, friendshipLocked } from '../engine/friendship.mjs';
 import { STATS, STATUS_IDS, hasOneSpecial, autoTeraType } from '../engine/mon.mjs';
+import { BALLS } from '../engine/capture.mjs';
 import { evTotal } from './training.mjs';
 import { PARTY_MAX, MAX_LEVEL, MAX_MOVES, MAX_IV, EV_STAT_MAX, EV_TOTAL_MAX, DEBUG_STAT_MAX } from './rules.mjs';
 import { isCustomItem, customItemId, customInfo, splitEmoji, itemId, addCustomItem, tidyCustomItems, itemsWithTags, withItemTags, DEFAULT_EMOJI, CUSTOM_EFFECTS } from './custom-items.mjs';
@@ -16,6 +18,9 @@ import { learnableReader } from './learnable.mjs';
 import { EXP_SHARE } from './items.mjs';
 import { ownerMonOf } from './tools.mjs';
 import learnableTable from '../data/learnable.json' with { type: 'json' };
+import { statSet, pointsOf, tidyPoints } from './points.mjs';
+import { anchorAtEnd } from './anchor.mjs';
+import { abilityEraOf } from './battle-rule.mjs';
 
 export const IMPORT_VAR = '$pkb_import';
 
@@ -38,7 +43,7 @@ export const FIELD_FROM = Object.freeze(['record', 'auto', 'user', 'ai', 'curren
 const SET_FIELDS = ['species', 'name', 'level', 'gender', 'shiny', 'nature', 'ability', 'item', 'moves', 'ivs', 'evs', 'teraType'];
 const MON_FIELDS = [...SET_FIELDS, 'hpPercent', 'status', 'place'];
 
-export const DEBUG_FIELDS = ['friendship', 'friendshipLocked', 'eggCycles', 'evolveLocked'];
+export const DEBUG_FIELDS = ['friendship', 'friendshipLocked', 'eggCycles', 'evolveLocked', 'ball', 'points'];
 /** Egg cycles a debug edit can set */
 const EGG_CYCLES_MAX = 255;
 const ACTIONS = ['add', 'update', 'skip'];
@@ -147,6 +152,18 @@ function lineOf(sim, name) {
   }
 }
 const sameName = (a, b) => !!a && !!b && compatFold(a) === compatFold(b);
+const sameLine = (sim, a, b) => { const line = lineOf(sim, a); return !!line && line === lineOf(sim, b); };
+
+function laterStage(dex, from, to) {
+  const start = dex.species.get(from), names = new Set([toID(start.name), toID(start.baseSpecies)].filter(Boolean));
+  for (let species = dex.species.get(to), n = 0; species?.exists && species.prevo && n < 8; n++) {
+    species = dex.species.get(species.prevo);
+    if (names.has(toID(species.name)) || names.has(toID(species.baseSpecies))) return true;
+  }
+  return false;
+}
+
+const sawOf = mon => ({ ability: mon.set.ability ?? '' });
 
 export function readCompat(chat, ctx, { format = COMPAT_FORMAT } = {}) {
   const { sim } = ctx;
@@ -299,6 +316,8 @@ function monProblems(mon, ctx, kind) {
   if (!STATUS_IDS.has(mon.status)) out.push(note('unknownStatus', { status: mon.status }));
   if (mon.place !== 'party' && mon.place !== 'box') out.push(note('placeRange', { place: mon.place }));
   if (mon.friendship !== undefined && !(Number.isInteger(mon.friendship) && mon.friendship >= 0 && mon.friendship <= FRIENDSHIP_MAX)) out.push(note('friendshipRange', { value: mon.friendship }));
+  if (mon.ball !== undefined && !Object.hasOwn(BALLS, mon.ball)) out.push(note('badField', { field: note('field.ball'), value: mon.ball }));
+  if (mon.points !== undefined && !debugPoints(mon.points)) out.push(note('badField', { field: note('field.points'), value: JSON.stringify(mon.points) }));
   if (mon.eggCycles !== undefined && !(Number.isInteger(mon.eggCycles) && mon.eggCycles >= 1 && mon.eggCycles <= EGG_CYCLES_MAX)) out.push(note('eggCyclesRange', { value: mon.eggCycles, max: EGG_CYCLES_MAX }));
   return out;
 }
@@ -327,7 +346,7 @@ function draftMon(found, place, key, ctx, seed) {
 const labelOf = ({ name, species, level }) => `${name ? `${name} (${species})` : species}${level ? ` Lv${level}` : ''}`;
 
 function valuesOf(ctx, state, mon) {
-  const hpPercent = mon.hp === null || mon.hp === undefined ? 100 : mon.hp / maxHp(ctx.sim, mon.set, stateFormat(state)) * 100;
+  const hpPercent = mon.hp === null || mon.hp === undefined ? 100 : mon.hp / maxHp(ctx.sim, statSet(ctx.sim.Dex, mon, state), stateFormat(state)) * 100;
 
   return { set: Object.fromEntries(SET_FIELDS.filter(f => mon.set[f] !== undefined).map(f => [f, clone(mon.set[f])])), hpPercent,
     status: mon.status === 'fnt' ? '' : mon.status ?? '' };
@@ -386,7 +405,7 @@ function rematch(draft, ctx) {
   }
   for (const mon of draft.mons) {
     const hit = pairs.get(mon.key);
-    const match = hit ? { uid: hit.uid, place: hit.place, label: labelOf(hit) } : null;
+    const match = hit ? { uid: hit.uid, place: hit.place, label: labelOf(hit), ...(hit.was ? { was: hit.was } : {}) } : null;
     if ((mon.match?.uid ?? null) === (match?.uid ?? null)) { mon.match = match; continue; }
     mon.match = match;
     if (mon.egg) mon.action = match ? 'update' : 'skip';
@@ -396,7 +415,7 @@ function rematch(draft, ctx) {
 }
 
 const poolOf = (state, ctx) => [...(state?.party ?? []).map(m => [m, 'party']), ...(state?.box ?? []).map(m => [m, 'box'])]
-  .map(([m, place]) => ({ uid: m.uid, place, species: m.set.species, name: m.set.name ?? '', level: m.set.level, now: valuesOf(ctx, state, m), ...(isEgg(m) ? { egg: true } : {}) }));
+  .map(([m, place]) => ({ uid: m.uid, place, species: m.set.species, name: m.set.name ?? '', level: m.set.level, now: valuesOf(ctx, state, m), ...(isEgg(m) ? { egg: true } : {}), was: sawOf(m) }));
 
 export function makeDraft(chat, state, ctx, { seed = 0, format, found: given = null, gen = null } = {}) {
   const draftGen = genOfDraft(gen);
@@ -458,7 +477,7 @@ export function compatRecords(state, ctx, { lang = 'ko' } = {}) {
   const { fields } = COMPAT_FORMAT;
   const lines = state.party.map((mon, i) => {
     if (isEgg(mon)) return `[${[`${COMPAT_LINES.party} ${i + 1}`, COMPAT_FORMAT.egg].join(COMPAT_FORMAT.lineSep)}]`;
-    const hp = hpPercentOf(sim, mon, stateFormat(state));
+    const hp = hpPercentOf(sim, mon, stateFormat(state), state);
     const status = hp === 0 ? 'fnt' : mon.status || '';
     const values = {
       name: nameOf(mon), level: mon.set.level, hp: `${hp}%`, state: words.state, english: mon.set.species,
@@ -487,6 +506,13 @@ export function handBack(chat, state, ctx, { lang = 'ko', now = Date.now() } = {
   return true;
 }
 
+export const SLOT_LOAD_KIND = 'slot';
+
+export function commitSlotLoad(chat, slot, { now = Date.now(), held = [] } = {}) {
+  return appendImport(chat, now, `${SLOT_LOAD_KIND}:${slot.savedAt}`, held, () => ({ mons: [], bag: {}, kind: SLOT_LOAD_KIND, state: clone(slot.state),
+    slot: { savedAt: slot.savedAt, char: slot.char, chat: slot.chat } }));
+}
+
 // -- Debug drafts ---------------------------------------------------
 
 export const DEBUG_KIND = 'debug';
@@ -509,9 +535,11 @@ export function currentMonDraft(ctx, state, uid) {
   const found = [...state.party, ...state.box].find(m => m.uid === uid);
   const { set, hpPercent, status } = valuesOf(ctx, state, found);
   const debug = isEgg(found) ? { eggCycles: Math.ceil(found.egg.cycles) }
-    : { friendship: friendshipOf(ctx, found), friendshipLocked: friendshipLocked(found), evolveLocked: found.evolveLocked === true };
+    : { friendship: friendshipOf(ctx, found), friendshipLocked: friendshipLocked(found), evolveLocked: found.evolveLocked === true, ball: found.ball || 'pokeball',
+
+      points: Object.fromEntries(STATS.map(s => [s, pointsOf(ctx.sim.Dex, found, !!state.autoPoints)?.[s] ?? 0])) };
   const mon = { key: 'e1', place, set, hpPercent, status, ...debug, from: Object.fromEntries([...MON_FIELDS, ...Object.keys(debug)].map(f => [f, 'current'])),
-    match: { uid, place, label: labelOf(set) }, action: 'update', problems: [], seed: `0:e1` };
+    match: { uid, place, label: labelOf(set), was: sawOf(found) }, action: 'update', problems: [], seed: `0:e1` };
   const gaps = missing(set);
   for (const f of gaps) mon.from[f] = 'auto';
   if (gaps.length) fillAuto(mon, ctx, gaps);
@@ -521,16 +549,18 @@ export function currentMonDraft(ctx, state, uid) {
 
 export const friendshipLockDraft = (ctx, state, uid, locked) => editMon(currentMonDraft(ctx, state, uid), 'e1', 'friendshipLocked', !!locked, ctx);
 
-export function bagDraft(state, { item = null, name = '', emoji = '', add = 1, effect, owner } = {}) {
+export function bagDraft(state, { item = null, name = '', emoji = '', add = 1, effect, owner, ownerMon: forMon } = {}) {
   const written = String(name ?? '').trim();
   const id = written ? lookupId('items', written) ?? customItemId(written) : item;
   const known = isCustomItem(id) ? customInfo(state, id) ?? { name: written || id, emoji: splitEmoji(emoji).emoji || DEFAULT_EMOJI } : null;
 
   const { ownerMon, ...kept } = known ?? {};
+  const bound = owner !== undefined && String(owner ?? '').trim() && typeof forMon === 'string' && forMon && (effect ?? known?.effect) === 'cheer';
   const custom = known && {
     ...(owner !== undefined ? kept : known),
     ...(effect !== undefined ? { effect: CUSTOM_EFFECTS.includes(effect) ? effect : null } : {}),
     ...(owner !== undefined ? { owner: String(owner ?? '').trim() } : {}),
+    ...(bound ? { ownerMon: forMon } : {}),
   };
   const now = id ? state?.bag?.[id] ?? 0 : 0;
   return {
@@ -553,13 +583,14 @@ function editValue(sim, field, value) {
     case 'ability': { const id = nameId('abilities', value); return id ? sim.Dex.abilities.get(id).name : String(value ?? ''); }
     case 'item': return !value || toID(value) === 'none' ? '' : nameId('items', value) ?? String(value);
     case 'moves': return (Array.isArray(value) ? value : String(value ?? '').split(/[,，、/]/)).map(m => String(m).trim()).filter(Boolean).map(m => nameId('moves', m) ?? m);
-    case 'ivs': case 'evs': return Object.fromEntries(STATS.map(s => [s, Number(value?.[s])]));
+    case 'ivs': case 'evs': case 'points': return Object.fromEntries(STATS.map(s => [s, Number(value?.[s])]));
     case 'teraType': return storyNames.types[norm(value)] ?? (sim.Dex.types.get(String(value ?? '')).exists ? sim.Dex.types.get(String(value)).name : String(value ?? ''));
     case 'hpPercent': return Number(value);
     case 'status': return String(value ?? '');
     case 'place': return value;
     case 'friendship': case 'eggCycles': return Number(value);
     case 'friendshipLocked': case 'evolveLocked': return value === true;
+    case 'ball': return nameId('items', value) ?? String(value ?? '');
   }
   return fail('badEditField', { field });
 }
@@ -678,7 +709,10 @@ export function commitImport(chat, draft, ctx, { now = Date.now(), held = [], st
       hpPercent: m.hpPercent, status: m.status, ...(m.from.friendship === 'user' || locks(m) ? { friendship: m.friendship } : {}),
       ...(m.from.friendshipLocked === 'user' ? { friendshipLocked: m.friendshipLocked } : {}),
       ...(m.from.evolveLocked === 'user' ? { evolveLocked: m.evolveLocked } : {}),
+      ...(m.from.ball === 'user' ? { ball: m.ball } : {}),
+      ...(m.from.points === 'user' ? { points: { ...m.points } } : {}),
       ...(m.from.eggCycles === 'user' ? { eggCycles: m.eggCycles } : {}), from: { ...m.from },
+      ...(m.action === 'update' && isRecord(m.match?.was) ? { was: clone(m.match.was) } : {}),
     }));
     const counts = Object.fromEntries(Object.entries(draft.bag).map(([itemId, e]) => [itemId, e.count]));
     const bag = Object.fromEntries([...new Set([...Object.keys(draft.base.bag), ...Object.keys(counts)])]
@@ -714,26 +748,7 @@ export function cancelImport(chat, id, { now = Date.now() } = {}) {
   return true;
 }
 
-export const ANCHOR_EARLIER = 3;
-
-export function anchorAtEnd(messages) {
-  const index = messages.length - 1;
-  const earlier = messages.slice(Math.max(0, index - ANCHOR_EARLIER), Math.max(0, index)).map(m => m?.chatId).filter(isChatId).reverse();
-  return { chatId: messages[index]?.chatId ?? null, index, ...(earlier.length ? { earlier } : {}) };
-}
-const isChatId = id => id !== null && id !== undefined;
-
-export function importPlace(messages, record) {
-  const { chatId, index, earlier } = record.at ?? {};
-  const where = id => (isChatId(id) ? messages.findIndex(m => m?.chatId === id) : -1);
-  const found = where(chatId);
-  if (found >= 0) return found;
-  for (const id of Array.isArray(earlier) ? earlier : []) {
-    const place = where(id);
-    if (place >= 0) return place;
-  }
-  return Math.max(-1, Math.min(Number.isInteger(index) ? index : -1, messages.length - 1));
-}
+export { ANCHOR_EARLIER, anchorAtEnd, importPlace } from './anchor.mjs';
 
 function updatedMon(ctx, old, set) {
   const mon = { ...clone(old), set };
@@ -744,6 +759,11 @@ function updatedMon(ctx, old, set) {
   if (!STATS.every(s => old.set.ivs?.[s] === set.ivs[s])) delete mon.hyper;
 
   if (!STATS.every(s => (old.set.evs?.[s] ?? 0) === (set.evs?.[s] ?? 0))) delete mon.statExp;
+
+  if (toID(old.set.species) !== toID(set.species) || toID(old.set.ability) !== toID(set.ability)) {
+    delete mon.abilitySlot;
+    if (ruleValues(ctx).editedImports) delete mon.formAbility;
+  }
   if (toID(old.set.species) === toID(set.species) && old.set.level === set.level) mon.pending = { ...old.pending, moves: old.pending.moves.filter(id => !set.moves.includes(id)) };
   else {
     const { exp, pending } = newMon(ctx, set, old.uid);
@@ -753,32 +773,72 @@ function updatedMon(ctx, old, set) {
   return mon;
 }
 
+const debugPoints = points => isRecord(points) && Object.entries(points).every(([s, n]) => STATS.includes(s) && Number.isInteger(n) && n >= 0 && n <= DEBUG_STAT_MAX);
+
 export function applyImport(state, imp, ctx) {
-  if (imp.kind === HANDBACK_KIND) return clone(imp.state);
+  if (imp.kind === HANDBACK_KIND || imp.kind === SLOT_LOAD_KIND) {
+
+    const back = clone(imp.state);
+    if (back && back.abilityEra === undefined && state?.abilityEra !== undefined) back.abilityEra = state.abilityEra;
+    return back;
+  }
   const { sim } = ctx;
   const next = clone(state);
   const partyOrder = [];
+
+  const fix = !!ruleValues(ctx).editedImports, slots = fix && !!ruleValues(ctx).eraAbilities;
+
+  const choosing = abilityEraOf(ctx) !== true;
   for (const entry of imp.mons ?? []) {
     let mon;
     if (entry.action === 'update') {
       const list = [next.party, next.box].find(l => l.some(m => m.uid === entry.uid));
       if (!list) continue;
       const index = list.findIndex(m => m.uid === entry.uid);
-      mon = updatedMon(ctx, list[index], clone(entry.set));
+      const old = list[index], set = clone(entry.set);
+
+      const kept = entry.from?.ability === 'current';
+      const moved = toID(old.set.species) !== toID(set.species);
+      const restored = moved && entry.from?.species === 'current';
+      const was = isRecord(entry.was) && typeof entry.was.ability === 'string' ? entry.was.ability : null;
+      const behind = fix && kept && !restored && !!old.set.ability && (was !== null ? toID(old.set.ability) !== toID(was)
+        : !!old.tookHidden && toID(old.set.ability) !== toID(set.ability));
+      let keptSlot = null, unchosen = false;
+      if (behind) set.ability = old.set.ability;
+      else if (restored && kept && !!old.set.ability && sim?.Dex?.species.get(set.species)?.exists) {
+        const dex = sim.Dex, now = abilityAs(dex, old.set.species, old.set.ability, old.abilitySlot, set.species);
+        const hidden = !!old.tookHidden && !old.chosenAbility && sameLine(sim, old.set.species, set.species)
+          && (old.abilitySlot === 'H' || toID(dex.species.get(old.set.species).abilities?.H) === toID(old.set.ability));
+        const later = laterStage(dex, old.set.species, set.species);
+        const changed = was !== null && later && toID(old.set.ability) !== toID(was) && toID(now.ability) !== toID(was);
+        if (fix && now.ability && (hidden || changed)) { set.ability = now.ability; keptSlot = now.slot; }
+        else if (toID(now.ability) === toID(set.ability)) keptSlot = now.slot;
+        else unchosen = toID(old.set.ability) !== toID(set.ability);
+      }
+      mon = updatedMon(ctx, old, set);
+      if (keptSlot && slots) mon.abilitySlot = keptSlot;
+      if (unchosen) delete mon.chosenAbility;
+
+      if (kept ? moved && !sameLine(sim, old.set.species, set.species) : toID(old.set.ability) !== toID(set.ability) || moved) delete mon.chosenAbility;
+      if (choosing && entry.from?.ability === 'user') mon.chosenAbility = true;
       const target = entry.place === 'box' ? next.box : next.party;
       if (target === list) list[index] = mon;
       else { list.splice(index, 1); target.push(mon); }
     } else if (entry.action === 'add') {
       mon = newMon(ctx, clone(entry.set), uniqueUid(next, entry.uid));
+      if (choosing && entry.from?.ability === 'user') mon.chosenAbility = true;
       (entry.place === 'box' ? next.box : next.party).push(mon);
     } else continue;
-    mon.hp = hpFromPercent(sim, mon.set, entry.hpPercent ?? 100, false, stateFormat(next));
+    mon.hp = hpFromPercent(sim, statSet(sim.Dex, mon, next), entry.hpPercent ?? 100, false, stateFormat(next));
     mon.status = mon.hp === 0 ? 'fnt' : entry.status || '';
 
     if (entry.friendship !== undefined && !isEgg(mon)) { mon.friendship = entry.friendship; delete mon.friendshipCarry; } // the value as typed: no part of a point left over
     if (entry.friendshipLocked !== undefined && !isEgg(mon)) {
       if (entry.friendshipLocked === true) mon.friendshipLocked = true; else delete mon.friendshipLocked;
     }
+
+    if (debugPoints(entry.points) && !isEgg(mon)) mon.points = tidyPoints(entry.points);
+    if (Object.hasOwn(BALLS, entry.ball ?? '') && !isEgg(mon)) mon.ball = entry.ball; // the ball changed in a debug edit (nothing else a ball does on a catch)
     if (entry.evolveLocked !== undefined && !isEgg(mon)) {
       if (entry.evolveLocked === true) mon.evolveLocked = true; else delete mon.evolveLocked;
     }

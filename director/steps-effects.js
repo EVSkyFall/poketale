@@ -683,7 +683,8 @@ export function createEffects({ battle, view, names, warn, ledger, lang = DEFAUL
     const { speciesId, spriteId, shiny, gender } = mon;
 
     const burst = species.id === 'necrozmaultra' && !instant && view.ultraBurst;
-    if (ledger.onField(ident)) await (burst ? view.ultraBurst(side, { speciesId, spriteId, shiny, gender }) : view.changeForm(side, { speciesId, spriteId, shiny, gender }, { instant }));
+
+    if (ledger.onField(ident) && !mon.fainted) await (burst ? view.ultraBurst(side, { speciesId, spriteId, shiny, gender }) : view.changeForm(side, { speciesId, spriteId, shiny, gender }, { instant }));
     if (!message) return;
     // form-change-triggers.ts getSpeciesFormChangeMessage
     if (/^Mega/.test(species.forme)) await say('pokemon-form-battle.megaChange', { preName, pokemonName: megaFormName(names, species) });

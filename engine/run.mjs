@@ -29,10 +29,11 @@ export function checkRun(battle) {
 	if (side.requestState !== 'move' || side.choice.cantUndo) return fail('notyourturn');
 	const user = sideLead(side);
 	if (!user || user.fainted) return fail('notyourturn');
-	if (!state.wild) return fail('trainer');
+
+	if (!state.wild && !battle.storyRaid) return fail('trainer');
 
 	if (user.getLockedMove()) return fail('locked');
-	if (escapeGuarantee(user)) return { ok: true };
+	if (battle.storyRaid || escapeGuarantee(user)) return { ok: true };
 
 	if (user.trapped) return fail('trapped', { trap: trapSource(battle, user) ?? { effect: 'other', id: '', name: '', source: null } });
 
@@ -93,7 +94,7 @@ function attemptRun(battle, state) {
 	const user = sideLead(battle.sides[0]);
 	const foe = battle.sides[1].active[0];
 	if (!user || user.fainted) return;
-	const guarantee = escapeGuarantee(user);
+	const guarantee = battle.storyRaid ? 'raid' : escapeGuarantee(user);
 	const from = guarantee === 'ability' ? ['[from] ability: Run Away'] : guarantee === 'item' ? ['[from] item: Smoke Ball'] : [];
 	if (!guarantee) {
 

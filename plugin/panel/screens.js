@@ -17,24 +17,25 @@ import { viewPictureWays } from '../battle/picture-route.js'; // the picture rou
 import { createReplyNotice } from '../../view/reply-notice.js';
 
 function whenShown(view, shown, notice = null) {
-  const { showSummary, startPartyScene, startEvolution, chooseRememberMove, startAmie, startTraining } = view;
+  const { showSummary, startPartyScene, startEvolution, chooseRememberMove, startAmie, startTraining, startFishing } = view;
   if (showSummary) view.showSummary = (slot, options = {}) => showSummary(slot, { ...options, onOpen: () => { shown(); options.onOpen?.(); } });
   if (chooseRememberMove) view.chooseRememberMove = (options = {}) => chooseRememberMove({ ...options, onOpen: () => { shown(); options.onOpen?.(); } });
   if (startAmie) view.startAmie = (options = {}) => startAmie({ notice, ...options, onOpen: () => { shown(); options.onOpen?.(); } });
   if (startTraining) view.startTraining = (options = {}) => startTraining({ notice, ...options, onOpen: () => { shown(); options.onOpen?.(); } });
+  if (startFishing) view.startFishing = (options = {}) => startFishing({ notice, ...options, onOpen: () => { shown(); options.onOpen?.(); } });
   for (const [name, original] of [['startPartyScene', startPartyScene], ['startEvolution', startEvolution]]) {
     if (original) view[name] = async (...args) => { const result = await original(...args); shown(); return result; };
   }
   return view;
 }
 
-export const WITH_X = new Set(['summary', 'evolution', 'rememberMove', 'amie', 'training']);
+export const WITH_X = new Set(['summary', 'evolution', 'rememberMove', 'amie', 'training', 'fishing']);
 
-export const FILL_PAD = new Set(['amie', 'training']);
+export const FILL_PAD = new Set(['amie', 'training', 'fishing']);
 
 export const FILL_WINDOW = new Set(['amie']);
 
-export const OWN_EXITS = new Set(['amie', 'training']);
+export const OWN_EXITS = new Set(['amie', 'training', 'fishing']);
 
 const openBattleView = async options => (await import('../../view/index.js')).createBattleView(options);
 
@@ -69,6 +70,7 @@ const CSS = `
     box-shadow:inset 0 1.5px 0 rgba(0,0,0,.06); }
   .poke-battle.pkb-outside .card input:focus { border-color:#23435f; box-shadow:0 0 0 3px #ffd35c; }
   .poke-battle.pkb-outside .card .hint { margin:6px 0 0; font-size:12px; color:#5d7486; }
+  .poke-battle.pkb-outside .card .say { margin:2px 0 0; font-size:15px; line-height:1.55; white-space:pre-line; word-break:keep-all; overflow-wrap:anywhere; }
   .poke-battle.pkb-outside .who { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
   .poke-battle.pkb-outside .who img { width:48px; height:48px; border:1.5px solid #8fb0c8; border-radius:50%; background:#dbe8f2; image-rendering:pixelated; object-fit:contain; }
   .poke-battle.pkb-outside .who small { display:block; color:#5d7486; font-size:12px; }
@@ -79,11 +81,13 @@ const CSS = `
   ${ringCss('.poke-battle.pkb-outside.pkb-dialog')}
   /* phone: the keyboard covers the lower half - the dialog sits above the middle */
   @media (max-width:640px) { .poke-battle.pkb-outside.pkb-dialog { justify-content:flex-start; padding-top:12vh; } }
+  /* a notice has no field (no keyboard): in the middle on a phone too */
+  @media (max-width:640px) { .poke-battle.pkb-outside.pkb-dialog.pkb-notice { justify-content:center; padding-top:16px; } }
   ${PHONE_CSS}
 `;
 
 export function createPanelScreens({ fetchBytes, settings = () => ({}), volume, voicePacks, lang, show = async () => {}, hide = async () => {}, createView = openBattleView, phone = isPhone(), trainer, battleFormat,
-  replies = null } = {}) {
+  replies = null, sound = () => {} } = {}) {
   let busy = false;
 
   function mountHost(shown) {
@@ -164,14 +168,16 @@ export function createPanelScreens({ fetchBytes, settings = () => ({}), volume, 
       const parent = host.stage;
       const screen = (name, opening) => (...args) => { host.opening(name); return opening(...args); };
       const working = work({
-        summary: screen('summary', (mon, onRename, customItems, onEvolveLock, dynamaxShown, battleGen) => screens.openSummary({ parent, mon, customItems, dynamaxShown, battleGen,
+        summary: screen('summary', (mon, onRename, customItems, onEvolveLock, dynamaxShown, battleGen, gimmicks) => screens.openSummary({ parent, mon, customItems, dynamaxShown, battleGen,
+          ...(Array.isArray(gimmicks) ? { gimmicks } : {}),
           ...(onRename ? { onRename } : {}), ...(onEvolveLock ? { onEvolveLock } : {}) })),
-        learnMove: screen('learnMove', (mon, move, party) => screens.openLearnMove({ parent, mon, move, party })),
-        evolution: screen('evolution', (mon, into, learn) => screens.openEvolution({ parent, mon, into, learn })),
-        rememberMove: screen('rememberMove', (mon, moves, party) => screens.openRememberMove({ parent, mon, moves, party })),
+        learnMove: screen('learnMove', (mon, move, party, battleGen, gimmicks) => screens.openLearnMove({ parent, mon, move, party, battleGen, gimmicks })),
+        evolution: screen('evolution', (mon, into, learn, battleGen, gimmicks) => screens.openEvolution({ parent, mon, into, learn, battleGen, gimmicks })),
+        rememberMove: screen('rememberMove', (mon, moves, party, battleGen, gimmicks) => screens.openRememberMove({ parent, mon, moves, party, battleGen, gimmicks })),
         amie: screen('amie', (mon, { debug, state, party, awake, trainWhy, lock, scene } = {}) => screens.openAmie({ parent, mon, state, party, debug, awake, trainWhy, lock, scene })),
         hatch: screen('evolution', mon => screens.openHatch({ parent, mon })),
         training: screen('training', (mon, scene) => screens.openTraining({ parent, mon, scene })),
+        fishing: screen('fishing', ({ rod, first, cast, land, missed, tries }) => screens.openFishing({ parent, rod, first, cast, land, missed, tries })),
 
         get closed() { return host.left; },
       });
@@ -192,8 +198,9 @@ export function createPanelScreens({ fetchBytes, settings = () => ({}), volume, 
     const root = document.createElement('section');
     root.className = 'poke-battle pkb-outside pkb-dialog';
     const owner = {};
-    let answer;
-    const answered = new Promise(resolve => { answer = resolve; });
+    let answer, answeredOnce = false;
+
+    const answered = new Promise(resolve => { answer = value => { if (answeredOnce) return; answeredOnce = true; sound('select'); resolve(value); }; });
     const popBack = pushBack(root, () => answer(null)); // right click outside the field = cancel (in the field: its own menu - paste)
     try {
       const shown = await lang(), say = sayer(shown);
@@ -246,5 +253,39 @@ export function createPanelScreens({ fetchBytes, settings = () => ({}), volume, 
     return name === null || sameNickname(name, { nickname: mon.nickname, shown: mon.name }) ? null : name;
   }
 
-  return { session, renameBox, renameMon, get busy() { return busy; } };
+  async function notice(wordsIn) {
+    if (busy) return;
+    busy = true;
+    const root = document.createElement('section');
+    root.className = 'poke-battle pkb-outside pkb-dialog pkb-notice';
+    const owner = {};
+    let close, closedOnce = false;
+    const closed = new Promise(resolve => { close = () => { if (closedOnce) return; closedOnce = true; sound('select'); resolve(); }; });
+    const popBack = pushBack(root, () => close());
+    try {
+      const shown = await lang(), say = sayer(shown);
+      const t = key => esc(say(key));
+      const words = wordsIn({ say, lang: shown });
+      root.innerHTML = `<style>${CSS}</style><div class="card" role="alertdialog" aria-label="${esc(words.title)}"><div class="hd"><b>${esc(words.title)}</b>`
+        + `<button type="button" class="no" aria-label="${t('screen.close')}" title="${t('screen.close')}">${crossIcon(2.6)}</button></div><div class="bd">`
+        + `<p class="say">${esc(words.text)}</p><button type="button" class="ok">${t('panel.ok')}</button></div></div>`;
+      document.body.append(root);
+      ringOnKeys(root);
+      loadFont(SHEET_FONT).catch(error => console.warn('[poke-battle] 알림 창 글꼴을 올리지 못함 — 대체 글꼴로', error));
+      await show(owner);
+      const ok = root.querySelector('.ok');
+      ok.addEventListener('click', () => close());
+      root.querySelector('.no').addEventListener('click', () => close());
+      root.addEventListener('keydown', event => { if (event.key === 'Escape' || event.key === 'Enter') { event.preventDefault?.(); close(); } });
+      ok.focus?.();
+      return await closed;
+    } finally {
+      popBack();
+      root.remove();
+      busy = false;
+      await hide(owner);
+    }
+  }
+
+  return { session, renameBox, renameMon, notice, get busy() { return busy; } };
 }

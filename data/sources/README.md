@@ -55,3 +55,26 @@ CSV 내용은 그대로 두고 CRLF 줄바꿈만 LF로 정규화했다. `source.
 `1dd55c04…`)을 플레이 때 받아 그린다 — 저장소에는 넣지 않는다. `tools/build-pokeapi-items.mjs` 가 `pokeapi/items.csv`·`item_names.csv` 로 도구 id → PokeAPI 파일 이름
 (영어 이름 기준 — 깃털은 PokeAPI 의 옛 `*-wing`, Z크리스탈은 `--bag` 큰 그림)을 정해 `data/pokeapi-item-map.json` 을 만든다. 그 커밋에 파일이 있는지는
 `--fetch` 가 후보마다 HEAD 로 물어 이 파일에 적고, `--fetch` 없이는 네트워크 없이 이 목록만 본다. 손으로 넣은 이름은 없다.
+
+`zone/` (야생 구역, 0.1.1): `tools/build-zone.mjs --fetch` 가 PokeAPI 같은 고정 커밋 `2bf639e5…` 의 `encounters.csv`·`encounter_condition_value_map.csv` 에서
+**땅·파도타기 만남 줄만**(걷기·풀숲·동굴·흔들리는 자리·꽃·거친 땅·가라르 들판의 포켓몬, 파도타기·물 위 — 낚시·바위깨기·박치기·무리·SOS 는 빼고), **게임 표들**
+(`GAMES`: 레드·블루, 골드·실버, 루비·사파이어, 파이어레드·리프그린, DP, 하트골드·소울실버, BW·BW2 (한 표), XY, 썬·문, 소드실드 + 두 DLC — 규칙 `zoneGames011` 부터 세대별 게임,
+그리고 그 전 기록용 지방 묶음 `LEGACY` 의 에메랄드·Pt·USUM)을 남긴다. ORAS·레츠고·BDSP·SV·Z-A 는 `data/encounters.json` 을 읽어 넣는다 (비율 없는 게임의 몫 = `NO_RATES`, BDSP = DP 비율 + DP 에 없는 종 1%; 시간대마다 다른 SV 표는 진화 단계 무게 + 나오는 시간으로 담음).
+규칙과 원본 체크섬은 `zone/source.json` 의 `derived`. 장소 표·장소 이름(영어 줄·PKHeX 한국어 글)·조건 값은 낚시 원본(`fishing/`)을 같이 쓴다.
+`--fetch` 없이는 네트워크 없이 체크섬만 확인하고 `data/zone.json` 을 만든다 (`story/zone.mjs`·`story/wild-bands.mjs` 가 읽음).
+원본의 잘못된 값 두 가지는 이름으로 읽는다: 날씨 값의 조건 번호(이름 `weather-*`), 와일드에리어 땅 줄의 `max-den-rarity-special`(= 전당 등록 전).
+
+`pokeapi-machines/` (0.1.1 게임 디스크 표): 레츠고 피카츄·이브이(version group 19)·BDSP(23)·레전드 Z-A(30)의 기술머신 표. 위 고정 커밋 `2bf639e5…` 의 `machines.csv` 에는
+BDSP 가 100개 중 17줄, Z-A 가 160개 중 107줄뿐이라 **다른 고정 커밋** `de6760be38b60a3024f1d9054330ff265f0dc619`(2026-11-26 master)의 `machines.csv` 에서 그 세 게임 줄만 남겼다
+(규칙과 원본 체크섬은 `pokeapi-machines/source.json` 의 `derived`. 기술·도구 번호는 `2bf639e5` 의 `move_names.csv`·`item_names.csv` 에 모두 있어 그 둘은 그대로 쓴다).
+`node tools/build-items-outside.mjs --fetch` 가 받고, `--fetch` 없이는 네트워크 없이 체크섬만 확인한다 (`tools/sources.mjs machineTables` — `MACHINE_STANDARDS` 의 `source`).
+배울 수 있는지는 그 게임의 Showdown mod 습득표(`gen7letsgo`·`gen8bdsp`·`gen9legends`, `MACHINE_STANDARDS` 의 `learnset`)를 읽는다.
+세 게임의 원작 상점 값(`game-prices.json` 의 `lgpe`·`bdsp`·`za`)은 Bulbapedia(MediaWiki API 로 읽음 — 웹 페이지는 Cloudflare 확인으로 막힘)와 Serebii 포켓어스로 맞춰 봤다.
+
+`encounters-oras/`·`encounters-lgpe/`·`encounters-bdsp/`·`encounters-sv/`·`encounters-za/` (게임별 야생 만남 표, 0.1.1 — 제품은 읽지 않음, `tools/build-zone.mjs` 가 `data/zone.json` 에 넣음):
+`tools/build-encounters.mjs --fetch` 가 받는다. ORAS·BDSP·스칼렛바이올렛(+ 북신의 고장·블루베리 아카데미)·Z-A 는 PKHeX 같은 고정 커밋 `6c958388…` 의
+`PKHeX.Core/Resources/legality/wild/` 만남 표(`encounter_or/as.pkl`, `encounter_bd/sp.pkl`, `encounter_wild_paldea.pkl`, `encounter_za.pkl` — 게임에서 뽑은 표, GPL-3.0)를
+우리 풀기(PKHeX 코드 안 씀)로 칸 값 그대로 `slots.csv` 로 바꿔 남긴다 (무리·바위깨기·꿀나무·이웃 지역에서 넘어오는 줄은 뺌 — 규칙과 .pkl 체크섬은 `source.json` 의 `derived`).
+레츠고는 PokeAPI 고정 커밋 `2bf639e5…` 의 `encounters.csv` 에서 판 31·32 필드 줄만 (`zone/` 와 같은 방법). 장소 이름은 PKHeX 장소 글 (ORAS = `text_xy`·SV = `text_sv` 는
+`fishing/pkhex/` 를 같이 씀, 레츠고·BDSP·Z-A 글은 각 폴더). `--fetch` 없이는 체크섬만 확인하고 `data/encounters.json` 을 만든다.
+비율: ORAS 만 게임의 고정 칸 비율(%, PokeAPI 의 ORAS 줄과 같음), 나머지는 원본에 비율이 없어 `null`.

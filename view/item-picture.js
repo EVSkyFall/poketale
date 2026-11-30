@@ -1,3 +1,15 @@
+import BAG_ICONS from '../data/bag-icons.json' with { type: 'json' };
+import { pokeapiItemUrl } from './sprites/sources.js';
+
+/** PokeRogue's bag pictures (data/bag-icons.json items) by item id */
+export const BAG_FRAMES = new Map(BAG_ICONS.items.textures[0].frames.map(f => [f.filename, f]));
+
+export function itemPictureOf(id) {
+  if (BAG_FRAMES.has(id)) return { frame: id };
+  const url = pokeapiItemUrl(id);
+  return url ? { url } : null;
+}
+
 /** The texture key of a PokeAPI item picture (loadItemPicture) */
 export const itemPictureKey = url => `item-pic:${url}`;
 

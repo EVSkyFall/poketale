@@ -1,5 +1,6 @@
 import { buildEngine, replaySnapshot, applyInput, fingerprint, stateCheck, checkSnapshot, battlePoint, moveDeniedText, hiddenTrapText, partySlots, isReviving, SNAPSHOT_VERSION } from './index.js';
 import { isBall, toolsOn } from '../engine/bag.mjs';
+import { illusionResult } from '../engine/illusions.mjs';
 import { autoPick, forcedPicks, joinParts } from './double.js';
 import { moveTargets } from './targets.js';
 import { createSteps } from './steps.js';
@@ -25,8 +26,12 @@ function namedIn(list, who) {
   if (byName >= 0) return byName;
 
   const ids = who.forms ?? (who.species ? [who.species] : []);
-  return list.findIndex(p => p && (ids.includes(p.species.id) || ids.includes(p.baseSpecies.id)
+  const bySpecies = list.findIndex(p => p && (ids.includes(p.species.id) || ids.includes(p.baseSpecies.id)
     || ids.includes(p.battle.dex.species.get(p.m?.start?.species ?? '').id)));
+  if (bySpecies >= 0) return bySpecies;
+
+  return list.findIndex(p => p?.isActive && p.illusion && p.illusion !== p && ((who.name && sameName(p.illusion.name, who.name))
+    || ids.includes(p.illusion.species.id) || ids.includes(p.illusion.baseSpecies.id)));
 }
 
 function slotOf(side, who) {
@@ -346,7 +351,7 @@ export async function planTurns(sim, snapshot, turns, { options = {}, enemyAI, n
     }
     const to = { v: SNAPSHOT_VERSION, spec: snapshot.spec, inputs: structuredClone(inputs), ai: enemyAI.saveState?.(battle) ?? null,
       turn: battle.turn, fp, check: stateCheck(battle), ...(reseeds.length ? { reseeds: structuredClone(reseeds) } : {}) };
-    return { entries, turns: results, to, lines, hp: screen.hp, marks, log: [...battle.log], logFrom };
+    return { entries, turns: results, to, lines, hp: screen.hp, marks, log: [...battle.log], logFrom, ...illusionResult(battle) };
   } finally {
     battle.destroy();
   }

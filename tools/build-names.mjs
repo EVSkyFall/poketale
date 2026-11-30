@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { BAG_ITEMS, FIELD_ITEMS } from '../engine/bag.mjs';
 import { OUTSIDE_ITEMS } from '../story/items.mjs';
-import { DEFAULT_STANDARD, machineId } from '../story/machine-standards.mjs';
+import { machineId, discDigits } from '../story/machine-standards.mjs';
 import { csv, englishID, machineTables, speciesWithCosmeticFormes, toID } from './sources.mjs';
 import { aiFormNames, API_FORM_ALIASES } from './ai-forms.mjs';
 import { formRegions } from './form-regions.mjs';
@@ -220,7 +220,7 @@ for (const kind of kinds) {
       if (!words.ko[machine] || !words.en[machine]) throw new Error(`PokeAPI 에 ${machine} 이름이 없습니다`);
       const moveName = tables.moves[move];
       if (!moveName?.en) throw new Error(`기술머신 ${std} ${machine}${number}: 기술 이름표에 없는 기술 ${move}`);
-      const digits = String(number).padStart(std === DEFAULT_STANDARD ? 3 : 2, '0');
+      const digits = String(number).padStart(discDigits(std), '0');
       table[id] = { ko: `${words.ko[machine]}${digits} ${moveName.ko ?? moveName.en}`, en: `${words.en[machine]}${digits} ${moveName.en}`, src: 'pokeapi',
         sim: before?.sim ?? false, bag: true, move };
     }

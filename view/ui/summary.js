@@ -1,5 +1,5 @@
 // from pokerogue src/ui/handlers/summary-ui-handler.ts (SummaryUiMode.DEFAULT, Page.PROFILE/STATS/MOVES) @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/ui/handlers/party-ui-handler.ts (processSummaryOption) @ 7d7da4a8 (AGPL-3.0-only)
 
 import { zTextures, dmaxLevelColor, DMAX_LEVEL_EMPTY } from './z-art.js'; // the G-Max mark, the Dynamax Level cells
@@ -7,10 +7,11 @@ import { placeSprite } from '../sprites/placement.js';
 import { fixed } from '../game-speed.js'; // description scrolling ignores game speed (summary-ui-handler.ts fixedInt)
 import { ballFrame } from './bag.js';
 import { LEARN_MOVE_IMAGES, TEXT as SUMMARY_TEXT, fadeSwap, buildMoveEffect, buildMovesPage, MoveDetails } from './learn-move.js';
-import { styledText, addGenderMark, fitName, STATUS_FRAMES, STAT_ROWS, GENDER_COLORS } from './text.js';
+import { styledText, addGenderMark, fitName, FONT_FAMILY, STATUS_FRAMES, STAT_ROWS, GENDER_COLORS } from './text.js';
 import { nameShowsGender } from '../gender-mark.js';
 import { playSelect, playError } from './keys.js'; // menu sounds
 import { openMenu } from './menu.js'; // menu frame (keys, closing)
+import { PAGE_PREV, PAGE_NEXT, PAGE_VISIBLE } from './tap-back.js';
 import { RenameForm } from './rename-form.js'; // nickname change
 import { LoadError } from '../retry.js'; // load-failure kind
 import { artTexture } from '../amie-art.js'; // the friendship line's heart (the petting screen's pixel heart)
@@ -45,6 +46,7 @@ const NAME_RIGHT = 104;
 export const PAGES = ['profile', 'stats', 'moves'];
 
 const MEMO_RIGHT = 7 + 1224 / 6, PAGE_BOTTOM = 159, BOND_HEART_W = 7, BOND_HEART_DY = 5, BOND_SIZES = [96, 80, 66];
+const BOND_PADDING = { bottom: 6 }, BOND_LINE_SPACING = 5;
 const [PROFILE, STATS_PAGE, MOVES] = [0, 1, 2];
 
 const DMAX_CELLS = { width: 5, gap: 2, slant: 2, height: 5, count: 10, right: 122, top: 152 };
@@ -117,9 +119,9 @@ export class SummaryScreen {
     if (this.pointerDown) { s.input.off('pointerdown', this.pointerDown); s.input.off('pointerup', this.pointerUp); this.pointerDown = this.pointerUp = null; }
   }
 
-  pages() {
-    if (!this.finish || this.renaming) return null;
-    return { prev: this.page > PROFILE, next: this.page < MOVES && !this.moveSelect };
+  pageButtons() {
+    if (!this.finish || this.renaming) return 0;
+    return PAGE_VISIBLE | (this.page > PROFILE ? PAGE_PREV : 0) | (this.page < MOVES && !this.moveSelect ? PAGE_NEXT : 0);
   }
   /** Only when the same press was not a swipe (object pointerup) */
   tap(fn) {
@@ -220,13 +222,18 @@ export class SummaryScreen {
     if (!first) s.audio.cry(mon, false, 'appear').catch(() => {});
   }
 
+  clearPage(container) {
+    if (container === this.pageC) { this.details.clear(); this.statsRefs = null; this.movesRefs = null; }
+    container.cleanup?.forEach(fn => fn());
+    container.content?.destroy();
+    this.descriptionScroll?.remove(); this.descriptionScroll = null;
+  }
+
   // -- populatePageContainer --
   populate(container, page) {
     const s = this.scene, mon = this.party[this.index], summary = mon.summary;
-    if (container === this.pageC) { this.details.clear(); this.statsRefs = null; this.movesRefs = null; }
-    container.cleanup?.forEach(fn => fn()); container.cleanup = [];
-    container.content?.destroy();
-    this.descriptionScroll?.remove(); this.descriptionScroll = null;
+    this.clearPage(container);
+    container.cleanup = [];
     container.list[0].setTexture(`summary_${PAGES[page]}`);
     const content = container.content = s.add.container(0, 0);
     container.add(content);
@@ -234,16 +241,31 @@ export class SummaryScreen {
     else if (page === STATS_PAGE) {
       const refs = this.statsPage(container, content, mon, summary);
       if (container === this.pageC) this.statsRefs = refs;
+      return refs;
     } else {
       const refs = buildMovesPage(s, content, { moves: summary.moves });
-      container.cleanup.push(() => refs.maskShape.destroy());
-      if (container === this.pageC) {
-        container.cleanup.pop(); // the moves page mask is destroyed by MoveDetails.clear
-        this.movesRefs = refs;
-        this.details.attach(refs);
-        this.moveHits(refs.list);
-      }
+      if (container === this.pageC) this.attachMoves(refs);
+      else container.cleanup.push(() => refs.maskShape.destroy());
+      return refs;
     }
+  }
+  attachMoves(refs) {
+    this.movesRefs = refs;
+    this.details.attach(refs);
+    this.moveHits(refs.list);
+  }
+  adoptPage(page, refs) {
+    const { pageC, transC } = this;
+    this.clearPage(pageC);
+    pageC.list[0].setTexture(`summary_${PAGES[page]}`);
+
+    pageC.content = transC.content;
+    pageC.cleanup = page === MOVES ? [] : transC.cleanup; // MoveDetails owns the mask on the main page.
+    pageC.add(pageC.content);
+    transC.content = null;
+    transC.cleanup = [];
+    if (page === MOVES) this.attachMoves(refs);
+    else this.statsRefs = refs;
   }
   profilePage(container, content, mon, summary) {
     const s = this.scene, p = s.add.container(0, -159);
@@ -292,24 +314,47 @@ export class SummaryScreen {
     }
 
     const lockText = summary.lock?.text;
-    if (summary.bond || lockText) this.bondLine(p, 113 + 14.83 * (summary.nature ? (summary.nature.mint ? 2 : 1) : 0), summary.bond, lockText);
+    if (summary.bond || lockText) this.bondLine(p, 113 + 14.83 * (summary.nature ? (summary.nature.mint ? 2 : 1) : 0), summary.bond, lockText, description);
   }
 
-  bondLine(p, y, bond, lockText) {
-    const s = this.scene, x = 7 + BOND_HEART_W + 3;
-    let lines = [];
-    for (const fontSize of bond && lockText ? [...BOND_SIZES, 56, 48] : BOND_SIZES) {
-      for (const line of lines) line.destroy();
-      lines = [];
-      let bottom = y;
-      for (const [left, text] of [[x, bond?.text], [7, lockText]]) {
-        if (!text) continue;
-        const line = styledText(s, left, bottom, text, 'WINDOW_ALT', { fontSize, wordWrap: { width: (MEMO_RIGHT - left) * 6 } }).setOrigin(0, 0);
-        lines.push(line);
-        bottom += line.displayHeight;
+  bondLine(p, y, bond, lockText, description) {
+    const s = this.scene, x = 7 + BOND_HEART_W + 3, { canvas, context } = description, TextStyle = description.style.constructor;
+    const texts = [[x, bond?.text], [7, lockText]].filter(([, value]) => value);
+    let layout = [], fontSize, metrics;
+    if (texts.length) {
+
+      context.save();
+      try {
+        for (const size of bond && lockText ? [...BOND_SIZES, 56, 48] : BOND_SIZES) {
+          fontSize = size;
+          const style = new TextStyle(null, { fontFamily: FONT_FAMILY, fontSize });
+          metrics = style.metrics;
+          style.syncFont(canvas, context);
+          let bottom = y;
+          layout = texts.map(([left, value]) => {
+            const width = (MEMO_RIGHT - left) * 6;
+            const text = Array.isArray(value) ? value.join('\n') : String(value);
+            const wrapped = description.basicWordWrap(text, context, width);
+            const count = wrapped.split(description.splitRegExp).length;
+            const top = bottom;
+
+            bottom += (metrics.fontSize * count + BOND_LINE_SPACING * (count - 1) + BOND_PADDING.bottom) * (1 / 6);
+            return { left, top, value, width, wrapped };
+          });
+          if (bottom <= PAGE_BOTTOM) break;
+        }
+      } finally {
+        context.restore();
       }
-      if (bottom <= PAGE_BOTTOM) break;
     }
+    const lines = layout.map(({ left, top, value, width, wrapped }) => {
+      const line = styledText(s, left, top, value, 'WINDOW_ALT', {
+        fontSize, metrics, padding: BOND_PADDING, lineSpacing: BOND_LINE_SPACING,
+        wordWrap: { width, callback: () => wrapped },
+      }).setOrigin(0, 0);
+      line.style.wordWrapCallback = null; // the pre-wrapped value is only for the initial draws
+      return line;
+    });
     if (bond) {
 
       const heart = s.add.image(7, y, artTexture(s, bond.band === 'lowest' ? 'heartCold' : 'heart')).setOrigin(0, 0);
@@ -400,14 +445,14 @@ export class SummaryScreen {
     this.page = page;
     this.tab.setTexture(`summary_tabs_${page + 1}`);
     this.transitioning = true;
-    this.populate(this.transC, forward ? page : old);
+    const refs = this.populate(this.transC, forward ? page : old);
     if (forward) this.transC.x += 214;
     else this.populate(this.pageC, page);
     this.transC.setVisible(true);
     s.tweens.add({ targets: this.transC, x: forward ? '-=214' : '+=214', duration: 250, onComplete: () => {
       if (!this.container) return;
       if (forward) {
-        this.populate(this.pageC, page);
+        this.adoptPage(page, refs);
         if (page === MOVES) this.showMoveSelect();
       } else this.transC.x -= 214;
       this.transC.setVisible(false);

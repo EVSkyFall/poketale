@@ -5,10 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { OUTSIDE_ITEMS } from '../story/items.mjs';
 import { FIELD_ITEMS, BAG_ITEMS, onNoPokemon } from '../engine/bag.mjs';
-import { learnGens, learnKey } from '../story/machine-standards.mjs';
-import { csv, englishID, machineTables } from './sources.mjs';
+import { learnGens, learnKey, MACHINE_STANDARDS } from '../story/machine-standards.mjs';
+import { csv, englishID, machineTables, fetchMachines } from './sources.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+if (process.argv.includes('--fetch')) console.log('data/sources/pokeapi-machines:', await fetchMachines());
 const require = createRequire(import.meta.url);
 const { Dex } = require(resolve(root, 'vendor/pokemon-showdown/dist/sim'));
 
@@ -87,8 +88,9 @@ for (const [lang, table] of Object.entries(COMPOSED_HELD)) for (const [id, text]
 if (!textHeld.en.expshare || !textHeld.ko.expshare) throw new Error('학습장치의 2~5세대 설명이 없습니다');
 
 const OldDex = Dex.mod('gen2');
-function learnsetOf(species) {
-  const base = Dex.species.getLearnsetData(species.id).learnset, old = OldDex.species.getLearnsetData(species.id)?.learnset;
+
+function learnsetOf(species, GameDex = Dex) {
+  const base = GameDex.species.getLearnsetData(species.id).learnset, old = OldDex.species.getLearnsetData(species.id)?.learnset;
   if (!base && !old) return null;
   const merged = {};
   for (const [move, sources] of Object.entries(base ?? {})) merged[move] = sources.filter(s => Number(s[0]) >= 3);
@@ -111,7 +113,7 @@ function formeChain(species) {
 const sameBattler = (s, parent) => !!parent && s.types.join('/') === parent.types.join('/') && STAT_IDS.every(stat => s.baseStats[stat] === parent.baseStats[stat]);
 const STAT_IDS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
 
-function machineMovesOf(species, gens) {
+function machineMovesOf(species, gens, GameDex) {
   const chain = formeChain(species);
   const hasData = learnset => !!learnset && Object.values(learnset).some(sources => sources.some(src => machineGen(src) !== null));
   const nearest = (learnset, from) => {
@@ -120,7 +122,7 @@ function machineMovesOf(species, gens) {
   };
   let first = null;
   for (const [from, s] of chain.entries()) {
-    const learnset = learnsetOf(s);
+    const learnset = learnsetOf(s, GameDex);
     if (!hasData(learnset)) continue;
     first ??= { learnset, from };
     const moves = machineMoves(learnset, gens);
@@ -135,42 +137,61 @@ const tables = machineTables();
 
 const groups = new Map();
 for (const [std, list] of Object.entries(tables)) for (const { kind, move } of list) {
-  const key = learnKey(kind, std);
-  if (!groups.has(key)) groups.set(key, { gens: learnGens(kind, std), moves: [], stds: new Set() });
+  const key = learnKey(kind, std), mod = MACHINE_STANDARDS[std].learnset;
+  if (!groups.has(key)) groups.set(key, { gens: learnGens(kind, std), moves: [], stds: new Set(), GameDex: mod ? Dex.mod(mod) : Dex });
   const group = groups.get(key);
   group.stds.add(std);
   if (!group.moves.includes(move)) group.moves.push(move);
 }
-const learn = {}, report = [];
-for (const [key, { gens, moves, stds }] of groups) {
-  const bits = new Map();
-  let other = 0;
+const learn = {}, report = [], learnedIn = new Map();
+
+const SAME = '~';
+const sameSet = (a, b) => !!a && !!b && a.size === b.size && [...a].every(move => b.has(move));
+for (const [key, { gens, moves, stds, GameDex }] of groups) {
+  const bits = new Map(), learned = new Map();
+  let other = 0, alike = 0;
   for (const species of allSpecies) {
-    const got = machineMovesOf(species, gens);
+    const got = machineMovesOf(species, gens, GameDex);
     if (!got || got.from > 0) continue;
     if (!got.own) other++;
-    const learned = new Set(got.moves), row = new Uint8Array(Math.ceil(moves.length / 8));
-    moves.forEach((move, i) => { if (learned.has(move)) row[i >> 3] |= 1 << (i & 7); });
-
-    bits.set(species.id, Buffer.from(row).toString('base64').replace(/=+$/, ''));
+    learned.set(species.id, new Set(got.moves));
   }
+
+  const tables = GameDex === Dex ? [] : [...groups].filter(([k, g]) => g.GameDex === Dex && gens.every(gen => g.gens.includes(gen))).map(([k]) => k);
+  if (GameDex !== Dex && (!tables.length || tables.some(k => !learnedIn.has(k)))) throw new Error(`${key}: 세대 표 ${tables} 가 먼저 있어야 함`);
+  const viaOf = keys => id => (keys.every(k => learnedIn.get(k).has(id))
+    ? new Set(moves.filter(move => keys.some(k => learn[k].moves.includes(move) && learnedIn.get(k).get(id).has(move)))) : null);
+  const own = set => new Set(moves.filter(move => set.has(move)));
+  const alikeIn = keys => { const via = viaOf(keys); return [...learned].filter(([id, set]) => sameSet(via(id), own(set))).length; };
+  const same = [...tables.map(k => [k]), ...(tables.length > 1 ? [tables] : [])].sort((a, b) => alikeIn(b) - alikeIn(a))[0] ?? [];
+  const viaSame = viaOf(same);
+  for (const [id, set] of learned) {
+    if (same.length && sameSet(viaSame(id), own(set))) { bits.set(id, SAME); alike++; continue; }
+    const row = new Uint8Array(Math.ceil(moves.length / 8));
+    moves.forEach((move, i) => { if (set.has(move)) row[i >> 3] |= 1 << (i & 7); });
+    bits.set(id, Buffer.from(row).toString('base64').replace(/=+$/, ''));
+  }
+  learnedIn.set(key, learned);
   let dropped = 0;
   for (const [id, code] of bits) {
     const species = Dex.species.get(id);
     const parent = Dex.toID(species.changesFrom || species.baseSpecies);
-    if (parent !== id && bits.get(parent) === code) { bits.delete(id); dropped++; }
+    if (parent === id || bits.get(parent) !== code) continue;
+    if (code === SAME && !sameSet(viaSame(id), viaSame(parent))) continue;
+    bits.delete(id); dropped++;
   }
-  learn[key] = { moves, bits };
-  report.push(`${key}세대(${[...stds].join('·')}) 기술 ${moves.length}개·호환 ${bits.size}종(다른 세대 표 ${other}, 뺀 폼 ${dropped})`);
+  learn[key] = { moves, bits, ...(same.length ? { same } : {}) };
+  report.push(`${/^\d/.test(key) ? `${key}세대` : key}(${[...stds].join('·')}) 기술 ${moves.length}개·호환 ${bits.size}종(다른 세대 표 ${other}, 뺀 폼 ${dropped}${same.length ? `, ${same.join('·')} 표와 같음 ${alike}` : ''})`);
 }
 
 const learnSpecies = [...new Set(Object.values(learn).flatMap(m => [...m.bits.keys()]))].sort();
 const out = {
-  _source: 'PokeAPI item_flavor_text(한국어·영어)·machines(규격마다 한 게임 - story/machine-standards.mjs) @ 2bf639e5, Showdown learnsets (tools/build-items-outside.mjs). '
-    + 'machines.<규격>.slots = [종류, 번호, 기술], learn.<세대>.rows[i] = learnSpecies[i] 가 배울 수 있는 learn.<세대>.moves 순서 비트(base64, 빈 값 = 바뀌기 전 폼을 따름)',
+  _source: 'PokeAPI item_flavor_text(한국어·영어)·machines(규격마다 한 게임 - story/machine-standards.mjs) @ 2bf639e5 (레츠고·BDSP·Z-A 는 @ de6760be - data/sources/pokeapi-machines), Showdown learnsets (레츠고·BDSP·Z-A 는 그 게임의 mod) (tools/build-items-outside.mjs). '
+    + 'machines.<규격>.slots = [종류, 번호, 기술], learn.<세대>.rows[i] = learnSpecies[i] 가 배울 수 있는 learn.<세대>.moves 순서 비트(base64, 빈 값 = 바뀌기 전 폼을 따름). '
+    + '자기 습득표가 있는 게임(레츠고·BDSP·Z-A)은 learn.<규격>, ~ = 그 종은 learn.<same> (그 세대 표 중 하나라도 배우면 배움)에서 찾음',
   text, textEn, textHeld, learnSpecies,
   machines: Object.fromEntries(Object.entries(tables).map(([std, list]) => [std, { slots: list.map(({ kind, number, move }) => [kind, number, move]) }])),
-  learn: Object.fromEntries(Object.entries(learn).map(([key, m]) => [key, { moves: m.moves, rows: learnSpecies.map(id => m.bits.get(id) ?? '') }])),
+  learn: Object.fromEntries(Object.entries(learn).map(([key, m]) => [key, { moves: m.moves, ...(m.same ? { same: m.same } : {}), rows: learnSpecies.map(id => m.bits.get(id) ?? '') }])),
 };
 const json = JSON.stringify(out) + '\n';
 writeFileSync(resolve(root, 'data/items-outside.json'), json);

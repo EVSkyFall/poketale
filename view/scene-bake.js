@@ -1,6 +1,14 @@
 import { DOT } from './amie-scenes.js';
 
-const attrsOf = text => Object.fromEntries([...String(text).matchAll(/([\w:-]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));
+const attrsOf = text => {
+  const attrs = {};
+  for (const match of String(text).matchAll(/([\w:-]+)="([^"]*)"/g)) {
+    const key = match[1], value = match[2];
+    if (key === '__proto__') Object.defineProperty(attrs, key, { value, writable: true, enumerable: true, configurable: true });
+    else attrs[key] = value;
+  }
+  return attrs;
+};
 const styleOf = text => Object.fromEntries(String(text ?? '').split(';').map(s => s.split(':')).filter(p => p.length >= 2).map(([k, ...v]) => [k.trim(), v.join(':').trim()]));
 
 export function readAnimation(text) {
@@ -43,25 +51,38 @@ export function pathBox(d) {
     minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
   };
   for (const [, cmd, args] of String(d).matchAll(/([MmHhVvZzLl])([^MmHhVvZzLl]*)/g)) {
-    const n = args.trim() ? args.trim().split(/[\s,]+/).map(Number) : [];
+    const trimmed = args.trim();
+    const values = trimmed ? trimmed.split(/[\s,]+/) : [];
     switch (cmd) {
-      case 'M': case 'L': for (let i = 0; i + 1 < n.length; i += 2) { x = n[i]; y = n[i + 1]; if (i === 0 && cmd === 'M') { sx = x; sy = y; } see(); } break;
-      case 'm': case 'l': for (let i = 0; i + 1 < n.length; i += 2) { x += n[i]; y += n[i + 1]; if (i === 0 && cmd === 'm') { sx = x; sy = y; } see(); } break;
-      case 'H': for (const v of n) { x = v; see(); } break;
-      case 'h': for (const v of n) { x += v; see(); } break;
-      case 'V': for (const v of n) { y = v; see(); } break;
-      case 'v': for (const v of n) { y += v; see(); } break;
+      case 'M': case 'L': for (let index = 0; index + 1 < values.length; index += 2) { x = Number(values[index]); y = Number(values[index + 1]); if (index === 0 && cmd === 'M') { sx = x; sy = y; } see(); } break;
+      case 'm': case 'l': for (let index = 0; index + 1 < values.length; index += 2) { x += Number(values[index]); y += Number(values[index + 1]); if (index === 0 && cmd === 'm') { sx = x; sy = y; } see(); } break;
+      case 'H': for (const value of values) { x = Number(value); see(); } break;
+      case 'h': for (const value of values) { x += Number(value); see(); } break;
+      case 'V': for (const value of values) { y = Number(value); see(); } break;
+      case 'v': for (const value of values) { y += Number(value); see(); } break;
       default: x = sx; y = sy; break; // z
     }
   }
   return seen ? { x0: minX, y0: minY, x1: maxX, y1: maxY } : null;
 }
 
-function nodesBox(nodes, tx = 0, ty = 0) {
-  let box = null;
-  const add = b => { if (b) box = box ? { x0: Math.min(box.x0, b.x0), y0: Math.min(box.y0, b.y0), x1: Math.max(box.x1, b.x1), y1: Math.max(box.y1, b.y1) } : b; };
-  for (const n of nodes) {
-    if (n.tag === 'path') { const b = pathBox(n.d); add(b && { x0: b.x0 + tx, y0: b.y0 + ty, x1: b.x1 + tx, y1: b.y1 + ty }); } else add(nodesBox(n.kids, tx + n.tx, ty + n.ty));
+function nodesBox(nodes, tx = 0, ty = 0, box = null) {
+  for (const node of nodes) {
+    if (node.tag !== 'path') {
+      box = nodesBox(node.kids, tx + node.tx, ty + node.ty, box);
+      continue;
+    }
+    const pathBounds = pathBox(node.d);
+    if (!pathBounds) continue;
+    const x0 = pathBounds.x0 + tx, y0 = pathBounds.y0 + ty, x1 = pathBounds.x1 + tx, y1 = pathBounds.y1 + ty;
+    if (!box) {
+      box = { x0, y0, x1, y1 };
+      continue;
+    }
+    box.x0 = Math.min(box.x0, x0);
+    box.y0 = Math.min(box.y0, y0);
+    box.x1 = Math.max(box.x1, x1);
+    box.y1 = Math.max(box.y1, y1);
   }
   return box;
 }
@@ -73,12 +94,13 @@ export function scenePieces(parsed, { front = [] } = {}) {
   const flush = () => { if (still?.nodes.length) out.push(still); still = null; };
   const walk = (nodes, layer, isFront, chain, tx, ty, alpha) => {
     for (const n of nodes) {
-      if (moves(n) && (n.anim || n.kids.some(moves))) {
+      if (moves(n)) {
         if (n.anim) {
           flush();
           const motion = [...chain, { ...n.anim, vars: n.vars, base: n.opacity }];
 
-          const own = n.kids.filter(k => !moves(k)), deeper = n.kids.filter(moves);
+          const own = [], deeper = [];
+          for (const child of n.kids) (moves(child) ? deeper : own).push(child);
           if (own.length) out.push({ layer, front: isFront, motion, nodes: own, tx: tx + n.tx, ty: ty + n.ty, alpha });
           walk(deeper, layer, isFront, motion, tx + n.tx, ty + n.ty, alpha);
         } else walk(n.kids, layer, isFront, chain, tx + n.tx, ty + n.ty, alpha * n.opacity);

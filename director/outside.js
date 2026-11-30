@@ -9,7 +9,7 @@ import { DEFAULT_LANG } from './lang.js';
 import { DEFAULT_FORMAT, DEFAULT_GEN, genFormat, formatRules } from '../engine/rules.mjs';
 import { enjoymentOf, fullnessOf, gameCandidates } from '../story/amie.mjs';
 import { GAMES, LEVELS } from '../story/amie-games.mjs';
-import { FIND_ORDER, BAG_IDS, BAG_SIZES, EFFECT_BAGS, SOOTHING_BAG, bagOf, traineeOf, hungBagOf, ENERGY_MAX, effortOn } from '../story/training.mjs';
+import { FIND_ORDER, BAG_IDS, BAG_SIZES, EFFECT_BAGS, SOOTHING_BAG, bagOf, traineeOf, hungBagOf, ENERGY_MAX, effortOn, meterShown } from '../story/training.mjs';
 import { foodList, puffFood } from '../story/panel.mjs';
 import { canSpin, evolutionChoices, evolutionFlips, evolutionHeld, genMark } from '../engine/evolution.mjs';
 import { evolveGenOf } from '../story/battle-rule.mjs';
@@ -18,28 +18,42 @@ import { sayer } from '../story/screen-text.mjs';
 import { withParticle } from '../story/diary.mjs';
 import { EGG_SPRITE } from '../engine/breeding.mjs';
 import { friendshipLocked } from '../engine/friendship.mjs';
+import { bagText } from './bag.js';
+import { pointsOf, statSet } from '../story/points.mjs';
 
 const OUTSIDE_SEED = [1, 2, 3, 4]; // read-only battle, so any value works (same value -> same engine state)
 const langOf = ctx => ctx.lang ?? DEFAULT_LANG;
+const autoOf = ctx => ctx.autoPoints ?? true;
 
 function readOutside(ctx, mon, read) {
   const { sim } = ctx;
   if (!mon?.set?.species) throw new TypeError('Story mon with set is required');
   const fainted = mon.hp === 0 || mon.status === 'fnt';
-  const format = ctx.battleFormat || DEFAULT_FORMAT;
+
+  const baseFormat = ctx.battleFormat || DEFAULT_FORMAT;
+  const gen = Number.isInteger(ctx.battleGen) ? ctx.battleGen : null;
+  const format = gen && gen < DEFAULT_GEN ? genFormat(gen) : baseFormat;
 
   const member = { ...engineMember(mon, ctx.customItems), uid: mon.uid ?? 'outside' };
+
+  const points = formatRules(sim, format).champions ? pointsOf(sim.Dex, mon, autoOf(ctx)) : null;
+  if (points) member.points = { ...points };
   if (fainted) Object.assign(member, { hp: 1, status: '' });
   const foe = { uid: 'outside-foe', set: structuredClone(mon.set) };
   const spec = {
     seed: OUTSIDE_SEED, formatid: format, writtenForms: true,
-    ...(ctx.formGen ? { formGen: ctx.formGen } : {}), // the battle generation (summaryCtx - the summary only)
+    ...(gen ? { formGen: gen } : {}),
+
+    ...(Array.isArray(ctx.gimmicks) ? { gimmicksOpen: [...ctx.gimmicks], myGimmicks: [...ctx.gimmicks] } : {}),
     p1: { name: ctx.trainer || PLAYER_NAME, team: [member] }, p2: { name: '-', team: [foe] },
   };
   const options = ctx.exp && ctx.levelUp ? { exp: ctx.exp, levelUp: ctx.levelUp } : {};
   const battle = createStoryBattle(sim, spec, options);
   try {
-    return read({ battle, pokemon: battle.sides[0].pokemon[0], fainted, options, format });
+    const pokemon = battle.sides[0].pokemon[0];
+
+    if (format !== baseFormat && !fainted && mon.hp > 0) pokemon.hp = shareHp(mon.hp, formatRules(sim, baseFormat).maxHp(statSet(sim.Dex, mon, { autoPoints: autoOf(ctx) })), pokemon.maxhp);
+    return read({ battle, pokemon, fainted, options, format });
   } finally {
     battle.destroy();
   }
@@ -52,7 +66,7 @@ function monViewOf(ctx, { battle, pokemon, fainted }, mon, species) {
   const name = species ? outsideName(ctx, battle, mon.set, sp.name) : outsideName(ctx, battle, mon.set);
   return {
     speciesId: sp.id, spriteId: spriteIdOf(sp), name, level: pokemon.level, gender: pokemon.gender || '', shiny: !!pokemon.set.shiny,
-    hp: fainted ? 0 : pokemon.hp, maxhp: pokemon.maxhp, status: fainted ? '' : pokemon.status || '',
+    hp: fainted ? 0 : pokemon.hp, maxhp: pokemon.maxhp, status: fainted ? '' : pokemon.status || '', ball: pokemon.pokeball,
   };
 }
 
@@ -65,15 +79,14 @@ function newMoveOption(ctx, battle, move) {
 }
 
 export function outsideSummarySlot(ctx, mon) {
-  const shown = summaryCtx(ctx);
-  return readOutside(shown, mon, made => {
+  return readOutside(ctx, mon, made => {
     const { battle, pokemon, fainted, options, format } = made;
-
-    if (shown !== ctx && !fainted && mon.hp > 0) pokemon.hp = shareHp(mon.hp, formatRules(ctx.sim, ctx.battleFormat || DEFAULT_FORMAT).maxHp(mon.set), pokemon.maxhp);
     const entry = battle.sides[0].getRequestData().pokemon[0];
     const summary = summaryView(battle, ctx.names, entry, pokemon, ctx.dynamaxShown ? { ...options, dynamaxShown: true } : options, langOf(ctx));
     if (fainted) summary.stats = { ...summary.stats, hp: 0 };
     if (effortOn(ctx.sim, format)) summary.evs = Object.fromEntries(STATS.map(s => [s, pokemon.set.evs?.[s] ?? 0]));
+
+    else if (formatRules(ctx.sim, format).champions) summary.points = Object.fromEntries(STATS.map(s => [s, pokemon.set.evs?.[s] ?? 0]));
 
     if (summary.evs && hasOneSpecial(battle.gen)) {
       summary.evs.spa = summary.evs.spd = Math.max(summary.evs.spa, summary.evs.spd);
@@ -86,12 +99,6 @@ export function outsideSummarySlot(ctx, mon) {
     if (!isEgg(mon)) summary.lock = lockView(ctx, mon);
     return { ...monViewOf(ctx, made, mon), active: false, fainted, summary };
   });
-}
-
-function summaryCtx(ctx) {
-  const gen = ctx.battleGen;
-  if (!Number.isInteger(gen)) return ctx;
-  return { ...ctx, battleFormat: gen < DEFAULT_GEN ? genFormat(gen) : ctx.battleFormat, formGen: gen };
 }
 
 const shareHp = (hp, was, max) => (hp >= was ? max : was === max ? hp : Math.max(1, Math.min(max - 1, Math.round(hp * max / was))));
@@ -316,6 +323,7 @@ export async function trainingOutside({ view, ctx, mon, scene = null }) {
   try {
     const { bags, hung: left } = await view.startTraining({
       mon: plan.shown, time: scene?.time ?? 'day', base: plan.base, trainee: traineeOf(mon), hung, energyMax: ENERGY_MAX, words,
+      meter: ctx.meter ?? meterShown(ctx.sim, ctx.battleFormat || DEFAULT_FORMAT),
       onChange: now => Object.assign(result, now),
     });
     Object.assign(result, { bags, hung: left });
@@ -331,4 +339,33 @@ function foodIcon(icon, id) {
   if (icon?.sheet === 'pokerogue') return { atlas: 'bag_items', frame: id };
   if (icon?.url) return { url: icon.url };
   return null;
+}
+
+export async function fishingOutside({ view, ctx, rod, first, cast, land, missed = null, tries = null }) {
+  const lang = langOf(ctx), say = sayer(lang), names = ctx.names;
+  const words = {
+    rod: names.item(rod), close: say('screen.close'), cast: say('fish.cast'), pull: say('fish.pull'), reel: say('fish.reel'), again: say('fish.again'),
+    stop: say('fish.stop'), wait: say('fish.wait'), bite: say('panel.fish.bite'), early: say('fish.early'), late: say('fish.away'), slipped: say('fish.away'),
+    broke: say('fish.broke'),
+  };
+  const shown = peek => {
+    if (!peek) return null;
+    const { hook } = peek;
+    if (hook.kind === 'item') {
+      const name = names.item(hook.item);
+      return { ...peek, item: { id: hook.item, name }, line: say('panel.fish.item', { item: withParticle(lang, name, '을/를') }) };
+    }
+    const species = ctx.sim.Dex.species.get(hook.species), name = names.species(species.name);
+    return { ...peek, mon: { speciesId: species.id, spriteId: spriteIdOf(species), name, level: hook.level, gender: '', shiny: !!hook.shiny },
+      line: bagText('battle.singleWildAppeared', { pokemonName: name }, lang).replace(/\s*\n\s*/g, ' ') };
+  };
+  const opening = shown(first);
+  await view.prepareOutside({ mons: opening?.mon ? [opening.mon] : [] });
+  try {
+    const out = await view.startFishing({ rod, words, first: opening, cast: async () => shown(await cast()), land, ...(missed ? { missed } : {}), ...(tries ? { tries } : {}) });
+    return out?.battle ? { battle: out.battle } : null;
+  } catch (error) {
+    if (!view.closed) throw error;
+    return null; // the window's X while it played: nothing more is written
+  }
 }

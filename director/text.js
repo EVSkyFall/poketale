@@ -73,8 +73,8 @@ export function text(key, values, lang = DEFAULT_LANG) {
   return interpolate(table[key], values, lang);
 }
 
-export function nameWithAffix(lang = DEFAULT_LANG, wild = false) {
-  if (!RULES[checkLang(lang)].affix) return name => name;
+export function nameWithAffix(lang = DEFAULT_LANG, wild = false, raid = false) {
+  if (!RULES[checkLang(lang)].affix || raid) return name => name;
   return (name, position) => (teamOf(position) === 'enemy' && name !== undefined ? text(wild ? 'battle.wildPokemonWithAffix' : 'battle.foePokemonWithAffix', { pokemonName: name }, lang) : name);
 }
 

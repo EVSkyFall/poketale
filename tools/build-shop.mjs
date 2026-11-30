@@ -7,6 +7,7 @@ import { OUTSIDE_ITEMS, MACHINE_IDS, Z_CRYSTALS, isTm, isTr } from '../story/ite
 import { tmMove, machinesOf } from '../story/item-info.mjs';
 import { STANDARD_IDS, machineUsedUp, isMachineId, machineOrder } from '../story/machine-standards.mjs';
 import { inGen } from '../engine/mon.mjs';
+import { usable } from '../engine/usable.mjs';
 
 const require = createRequire(import.meta.url);
 const { Dex } = require('../vendor/pokemon-showdown/dist/sim/index.js');
@@ -101,7 +102,7 @@ const MEGA_TIER = {
 	medichamite: 30000, banettite: 30000, glalitite: 30000, cameruptite: 30000, sablenite: 30000, audinite: 30000,
 	chimechite: 30000, meowsticite: 30000, skarmorite: 30000,
 };
-const MEGA_STONES = Dex.items.all().filter(item => item.megaStone && NAMES[item.id] && item.isNonstandard !== 'CAP'
+const MEGA_STONES = Dex.items.all().filter(item => item.megaStone && NAMES[item.id] && usable(item)
 	&& Object.values(item.megaStone).every(forme => Dex.species.get(forme).exists)).map(item => item.id).sort();
 
 const TYPE_Z = Z_CRYSTALS.filter(id => Dex.items.get(id).zMove === true);
@@ -178,7 +179,7 @@ category('mints', 'special', named(/mint$/), { tickets: 3, cap: 24, price: later
 
 category('bottlecap', 'special', 'bottlecap goldbottlecap', { tickets: { bottlecap: 4, goldbottlecap: 2 }, price: later(20000, 'SV 20,000'),
 	prices: { goldbottlecap: same('choiceband', 'capped at the Choice level (user)') } });
-category('terashard', 'special', named(/terashard$/), { tickets: 3, cap: 24, price: value(500, 'value step (item data 500)') });
+category('terashard', 'special', named(/terashard$/), { gimmick: 'tera', tickets: 3, cap: 24, price: value(500, 'value step (item data 500)') });
 category('rareBalls', 'special', 'fastball friendball heavyball levelball loveball lureball moonball dreamball beastball safariball sportball parkball',
 	{ tickets: 4, cap: 24, price: same('netball', 'same family: special balls') });
 category('plates', 'special', named(/(plate|memory|drive)$/).filter(id => id !== 'legendplate'), { tickets: 2, cap: 16, price: same('charcoal', 'same effect: type booster') });
@@ -430,6 +431,9 @@ const GAME_PRICES = JSON.parse(read('data/sources/game-prices.json'));
 const SPECIALTY_IDS = new Set(SPECIALTIES.map(s => s.item));
 const SHELF_ORDER = [...new Set([...MART_BADGES.flatMap(([, list]) => list), ...MART_POOL, ...CATEGORIES.filter(c => c.place === 'shelf').flatMap(c => c.items),
 	...SPECIALTY_IDS])];
+
+const GOODS_ORDER = [...new Set([...SHELF_ORDER, ...CATEGORIES.filter(c => c.place === 'special').flatMap(c => c.items)])];
+const goodsOrder = goods => [...GOODS_ORDER.filter(id => Object.hasOwn(goods, id)), ...Object.keys(goods).filter(id => !GOODS_ORDER.includes(id)).sort()];
 const games = {};
 for (const std of STANDARD_IDS) {
 	const table = GAME_PRICES.games[std], shelf = GAME_PRICES.machines[std];
@@ -437,10 +441,12 @@ for (const std of STANDARD_IDS) {
 	const goods = { ...table };
 	for (const [item, sold] of Object.entries(GAME_PRICES.specialties)) {
 		if (!SPECIALTY_IDS.has(item) || !GEN3_PRICES[item]) throw new Error(`${item}: 마을 명물이 아님`);
-		if (sold.includes(std)) goods[item] = GEN3_PRICES[item][0];
+		if (sold.includes(std)) goods[item] = table[item] ?? GEN3_PRICES[item][0]; // the game's own price first (Legends: Z-A's Lumiose Galette)
 	}
 	for (const [id, price] of Object.entries(goods)) {
-		if (!Object.hasOwn(prices, id) || !SHELF_ORDER.includes(id)) throw new Error(`${std} ${id}: 우리 진열에 없는 물건`);
+
+		if (!(Object.hasOwn(prices, id) && SHELF_ORDER.includes(id)) && !Object.hasOwn(specialPrices, id) && !(NAMES[id] && !isMachineId(id)))
+			throw new Error(`${std} ${id}: 우리 도구에 없는 물건`);
 		if (!Number.isInteger(price) || price <= 0) throw new Error(`${std} ${id}: 값 ${price}`);
 	}
 	const discs = machinesOf(std).filter(d => d.kind === 'tm');
@@ -451,7 +457,18 @@ for (const std of STANDARD_IDS) {
 		return [found[0].id, price];
 	}).sort(([a], [b]) => machineOrder(a, b)));
 	if (!shelf.shops.every(kind => ['mart', 'department'].includes(kind))) throw new Error(`${std}: 기술머신 가게 ${shelf.shops}`);
-	games[std] = { goods: Object.fromEntries(SHELF_ORDER.filter(id => Object.hasOwn(goods, id)).map(id => [id, goods[id]])), machines, machineShops: shelf.shops };
+
+	const stages = GAME_PRICES.stages?.[std] ?? {}, once = GAME_PRICES.once?.[std] ?? [];
+	const badges = {};
+	for (const [count, list] of Object.entries(stages)) for (const id of list) {
+		if (!/^[1-9]\d*$/.test(count) || !Object.hasOwn(goods, id) || Object.hasOwn(badges, id)) throw new Error(`${std} ${id}: 단계 ${count}`);
+		badges[id] = Number(count);
+	}
+	for (const id of once) if (!Object.hasOwn(goods, id)) throw new Error(`${std} ${id}: 한 번만 파는 물건이 상품에 없음`);
+	const order = goodsOrder(goods);
+	games[std] = { goods: Object.fromEntries(order.map(id => [id, goods[id]])), machines, machineShops: shelf.shops,
+		...(Object.keys(badges).length ? { badges: Object.fromEntries(order.filter(id => Object.hasOwn(badges, id)).map(id => [id, badges[id]])) } : {}),
+		...(once.length ? { once: order.filter(id => once.includes(id)) } : {}) };
 }
 for (const std of Object.keys(GAME_PRICES.games)) if (!STANDARD_IDS.includes(std)) throw new Error(`${std}: 기술머신 규격에 없는 게임`);
 
@@ -462,7 +479,7 @@ const martSpecial = MART_SPECIAL.map(key => CATEGORIES.find(c => c.key === key))
 	.map(c => (typeof c.tickets === 'object' ? { ...c, tickets: Object.fromEntries(c.items.map(id => [id, c.tickets[id]])) } : c)).filter(c => c.items.length);
 writeFileSync(new URL('data/shop.json', root), `${JSON.stringify({
 	source: `값 규칙 (tools/build-shop.mjs): 3·4세대 가게 값 (pret 디컴파일) → 같은 효과·같은 무리 → 나중 세대 값 (tools/shop-price.mjs) → 값 단계. 팔기 값: PokeAPI ${source.commit.slice(0, 12)} data/v2/csv/items.csv cost`,
-	note: '도구 id(Showdown) → 값. 분류마다 표 수(tickets)·상한(cap). gifts = 가지기 전까지 늘 있는 진열 줄. sellPrices = 진열·특별 상품에 없는 도구의 원래 값(팔 때 반값). unsold = 안 파는 도구. since = 도구가 처음 나온 세대(Showdown 세대 Dex, 모르면 PokeAPI item_game_indices.csv; 1세대는 뺌). towns = 모든 지방의 마을(가게 진열을 마을마다 다르게 정하는 표 - PokeAPI 장소 id, 이름은 PKHeX 한국어·PokeAPI 영어). games = 원작 게임 상점: 게임마다 생활 물건 값(goods)·돈으로 파는 기술머신 값(machines)·기술머신을 파는 가게(machineShops) (data/sources/game-prices.json). 진열 규칙은 story/shop.mjs',
+	note: '도구 id(Showdown) → 값. 분류마다 표 수(tickets)·상한(cap). gifts = 가지기 전까지 늘 있는 진열 줄. sellPrices = 진열·특별 상품에 없는 도구의 원래 값(팔 때 반값). unsold = 안 파는 도구. since = 도구가 처음 나온 세대(Showdown 세대 Dex, 모르면 PokeAPI item_game_indices.csv; 1세대는 뺌). towns = 모든 지방의 마을(가게 진열을 마을마다 다르게 정하는 표 - PokeAPI 장소 id, 이름은 PKHeX 한국어·PokeAPI 영어). games = 원작 게임 상점: 게임마다 생활 물건 값(goods)·돈으로 파는 기술머신 값(machines)·기술머신을 파는 가게(machineShops)·이야기 진행으로 여는 게임(Z-A)의 물건마다 파는 배지 수(badges, 없으면 0 - 생활 기본 물건은 mart.basics 배지 단계)·한 번만 파는 물건(once) (data/sources/game-prices.json). 진열 규칙은 story/shop.mjs',
 	premier: PREMIER,
 	prices,
 	mart: { basics: MART_BADGES.map(([badges, items]) => ({ badges, items })), picks: { ...MART_PICKS, items: MART_POOL } },

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -17,12 +17,12 @@ export function speciesWithCosmeticFormes(Dex) {
 }
 export const englishID = text => toID(String(text).normalize('NFD').replace(/\p{M}/gu, '').replace(/♀/g, '-F').replace(/♂/g, '-M'));
 
-let pokeapiSource;
+const sourceOf = {};
 
-export function csv(file) {
-  pokeapiSource ??= JSON.parse(read('data/sources/pokeapi/source.json'));
-  const raw = read(`data/sources/pokeapi/${file}`);
-  if (createHash('sha256').update(raw.replace(/\r\n/g, '\n')).digest('hex') !== pokeapiSource.sha256[file]) throw new Error(`PokeAPI 원본 체크섬 불일치: ${file}`);
+export function csv(file, dir = 'pokeapi') {
+  sourceOf[dir] ??= JSON.parse(read(`data/sources/${dir}/source.json`));
+  const raw = read(`data/sources/${dir}/${file}`);
+  if (createHash('sha256').update(raw.replace(/\r\n/g, '\n')).digest('hex') !== sourceOf[dir].sha256[file]) throw new Error(`PokeAPI 원본 체크섬 불일치: ${dir}/${file}`);
   const text = raw.replace(/^﻿/, '');
   const rows = [];
   let row = [], field = '', quoted = false;
@@ -53,16 +53,40 @@ export function speciesIds() {
   return ids;
 }
 
+const MACHINES_DIR = 'pokeapi-machines';
+const MACHINES_COMMIT = 'de6760be38b60a3024f1d9054330ff265f0dc619';
+export async function fetchMachines() {
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  const url = `https://raw.githubusercontent.com/PokeAPI/pokeapi/${MACHINES_COMMIT}/data/v2/csv/machines.csv`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  const full = (await res.text()).replace(/\r\n/g, '\n');
+  const vgs = Object.values(MACHINE_STANDARDS).filter(s => s.source === MACHINES_DIR).map(s => s.vg);
+  const [head, ...lines] = full.trim().split('\n');
+  const kept = `${[head, ...lines.filter(line => vgs.includes(line.split(',')[1]))].join('\n')}\n`;
+  const dir = resolve(root, `data/sources/${MACHINES_DIR}`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(resolve(dir, 'machines.csv'), kept);
+  writeFileSync(resolve(dir, 'source.json'), `${JSON.stringify({
+    repository: 'https://github.com/PokeAPI/pokeapi', commit: MACHINES_COMMIT, files: ['machines.csv'], sha256: { 'machines.csv': sha(kept) },
+    derived: { 'machines.csv': { from: 'data/v2/csv/machines.csv', sha256_of_source: sha(full),
+      rule: `version_group_id ${vgs.join('·')} (MACHINE_STANDARDS source = ${MACHINES_DIR}) 행만. 행 내용은 그대로 (기술·도구 번호는 2bf639e5 의 move_names·item_names 에 모두 있음)` } },
+    normalization: 'UTF-8, CRLF normalized to LF before hashing', license: 'PokeAPI data - see data/sources/pokeapi/LICENSE.md',
+  }, null, 2)}\n`);
+  return { rows: lines.length, kept: kept.split('\n').length - 2 };
+}
+
 export function machineTables() {
   const { Dex } = require(resolve(root, 'vendor/pokemon-showdown/dist/sim'));
   const groups = new Map(csv('version_groups.csv').map(r => [r.id, r.identifier]));
   const moveEnglish = new Map(csv('move_names.csv').filter(r => r.local_language_id === '9').map(r => [r.move_id, r.name]));
   const itemEnglish = new Map(csv('item_names.csv').filter(r => r.local_language_id === '9').map(r => [r.item_id, r.name]));
-  const rows = csv('machines.csv');
+  const rowsIn = new Map();
+  const rowsOf = dir => { if (!rowsIn.has(dir)) rowsIn.set(dir, csv('machines.csv', dir)); return rowsIn.get(dir); };
   const tables = {};
-  for (const [std, { vg, versionGroup }] of Object.entries(MACHINE_STANDARDS)) {
+  for (const [std, { vg, versionGroup, source = 'pokeapi' }] of Object.entries(MACHINE_STANDARDS)) {
     if (groups.get(vg) !== versionGroup) throw new Error(`기술머신 규격 ${std}: PokeAPI version group ${vg} 은 ${groups.get(vg)} (${versionGroup} 이어야 함)`);
-    const list = rows.filter(r => r.version_group_id === vg).map(r => {
+    const list = rowsOf(source).filter(r => r.version_group_id === vg).map(r => {
       const name = itemEnglish.get(r.item_id) ?? '';
       const m = /^(TM|HM|TR)(\d+)$/.exec(name);
       if (!m || !MACHINE_KINDS.includes(m[1].toLowerCase())) throw new Error(`기술머신 규격 ${std}: 이름을 읽을 수 없는 도구 ${r.item_id} (${name})`);

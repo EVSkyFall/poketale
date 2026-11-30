@@ -202,6 +202,31 @@ export function rayquazaMega(dex, species, moveIds, item) {
 	return mega?.isMega && mega.requiredMove && moveIds.includes(dex.moves.get(mega.requiredMove).id) && !item?.zMove ? mega.name : null;
 }
 
+export function blockRayquazaMega(battle) {
+	const { actions } = battle;
+	const original = actions.canMegaEvo;
+	if (!original || original.blocked || original.noRayquaza) return;
+	actions.canMegaEvo = Object.assign(function (pokemon) {
+		return pokemon.baseSpecies.id === 'rayquaza' ? null : original.call(this, pokemon);
+	}, { noRayquaza: true });
+}
+
+function eachSide(battle, mark, fn) {
+	battle.sides.forEach(side => side && fn(side));
+	if (battle.setPlayer[mark]) return;
+	const setPlayer = battle.setPlayer;
+	battle.setPlayer = Object.assign(function (...args) {
+		const out = setPlayer.apply(this, args);
+		this.sides.forEach(side => side && fn(side));
+		return out;
+	}, { [mark]: true });
+}
+
+export function blockDynamax(battle) {
+	if (battle.gen !== 8) return;
+	eachSide(battle, 'dynamaxBlocked', side => { if (!Object.hasOwn(side, 'canDynamaxNow')) side.canDynamaxNow = () => false; });
+}
+
 export function blockZMoves(battle) {
 	const { actions } = battle;
 	if (actions.canZMove.blocked) return;
@@ -233,6 +258,81 @@ export function blockTerastallize(battle) {
 	const { actions } = battle;
 	if (!actions.canTerastallize || actions.canTerastallize.blocked) return;
 	actions.canTerastallize = Object.assign(() => null, { blocked: true });
+}
+
+export function allowTerastallize(battle) {
+	const { actions } = battle;
+	if (actions.canTerastallize?.taught) return;
+	actions.canTerastallize = Object.assign(function (pokemon) {
+		return pokemon.getItem().zMove || pokemon.canMegaEvo ? null : pokemon.teraType;
+	}, { taught: true });
+	if (battle.gen <= 4) keepTeraStab(battle);
+	if (battle.gen === 9) return;
+	const teach = side => {
+		if (side.chooseMove.teraTaught) return;
+		const chooseMove = side.chooseMove;
+		side.chooseMove = Object.assign(function (moveText, targetLoc, event) {
+			if (event !== 'terastallize' || this.requestState !== 'move') return chooseMove.call(this, moveText, targetLoc, event);
+			const pokemon = this.active[this.getChoiceIndex()];
+			if (!pokemon) return chooseMove.call(this, moveText, targetLoc, event);
+			if (!pokemon.canTerastallize) return this.emitChoiceError(`Can't move: ${pokemon.name} can't Terastallize.`);
+			if (this.choice.terastallize) return this.emitChoiceError("Can't move: You can only Terastallize once per battle.");
+			const before = this.choice.actions.length;
+			if (!chooseMove.call(this, moveText, targetLoc, '')) return false;
+			const action = this.choice.actions[before];
+			if (action) {
+				action.terastallize = pokemon.teraType;
+				this.choice.terastallize = true;
+			}
+			return true;
+		}, { teraTaught: true });
+	};
+	eachSide(battle, 'teraTaught', teach);
+}
+
+export function oldGenMoveForms(battle) {
+	const { actions } = battle;
+	if (battle.gen > 3 || actions.storyOldGenForms) return;
+	actions.storyOldGenForms = true;
+	const turned = (self, moveOrMoveName, pokemon, options) => {
+		const base = self.dex.getActiveMove(moveOrMoveName);
+		if (base.isZ || base.isMax) return null;
+		const made = options?.zMove ? self.getActiveZMove(base, pokemon) : options?.maxMove ? self.getActiveMaxMove(base, pokemon) : null;
+		return made ? { base, made } : null;
+	};
+	if (battle.gen === 3) {
+		const useMoveInner = actions.useMoveInner;
+		actions.useMoveInner = function (moveOrMoveName, pokemon, options) {
+			return useMoveInner.call(this, turned(this, moveOrMoveName, pokemon, options)?.made ?? moveOrMoveName, pokemon, options);
+		};
+		return;
+	}
+	const runMove = actions.runMove;
+	actions.runMove = function (moveOrMoveName, pokemon, targetLoc, options) {
+		const turn = options?.maxMove ? turned(this, moveOrMoveName, pokemon, { maxMove: options.maxMove }) : null;
+		if (!turn) return runMove.call(this, moveOrMoveName, pokemon, targetLoc, options);
+		const own = Object.hasOwn(pokemon, 'deductPP') ? pokemon.deductPP : null;
+		const deductPP = pokemon.deductPP;
+		pokemon.deductPP = function (move, amount, target) { return deductPP.call(this, turn.base, amount, target); };
+		try { return runMove.call(this, turn.made, pokemon, targetLoc, options); } finally { if (own) pokemon.deductPP = own; else delete pokemon.deductPP; }
+	};
+}
+
+function keepTeraStab(battle) {
+	const { actions } = battle;
+
+	const [name, at] = battle.gen <= 2 ? ['getDamage', 0] : ['modifyDamage', 1];
+	if (!actions[name] || actions[name].teraStab) return;
+	const original = actions[name];
+	actions[name] = Object.assign(function (...args) {
+		const source = args[at], move = args[at + 2];
+		const type = typeof move === 'object' ? move?.type : this.dex.moves.get(move).type;
+		if (!source?.terastallized || source.terastallized === type || !source.getTypes(false, true).includes(type)) return original.apply(this, args);
+		const own = Object.hasOwn(source, 'hasType') ? source.hasType : null;
+		const hasType = source.hasType;
+		source.hasType = function (types) { return (Array.isArray(types) ? types : [types]).includes(type) || hasType.call(this, types); };
+		try { return original.apply(this, args); } finally { if (own) source.hasType = own; else delete source.hasType; }
+	}, { teraStab: true });
 }
 
 export function allowDynamax(battle) {

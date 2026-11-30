@@ -1,17 +1,18 @@
 // from pokerogue src/phases/attempt-capture-phase.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/data/pokeball.ts (doPokeballBounceAnim, getPokeballTintColor) @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/animations.ts (addPokeballOpenParticles, addPokeballCaptureStars) @ 7d7da4a8 (AGPL-3.0-only)
 
 import BAG_ICONS from '../data/bag-icons.json' with { type: 'json' };
 import { ballFrame } from './ui/bag.js';
+import { BALL_ART } from './ball-art.js'; // balls PokeRogue has no picture of: their colour and base ball
 import { tween, delay } from './lifetime.js';
 
 export const BALL_SOUNDS = ['se/pb_throw.wav', 'se/crit_throw.wav', 'se/pb_rel.wav', 'se/pb_catch.wav', 'se/pb_bounce_1.wav', 'se/pb_move.wav', 'se/pb_lock.wav'];
 
 const TINTS = { pb: 0xd52929, gb: 0x94b4de, ub: 0xe6cd31, rb: 0xd52929, mb: 0xa441bd, lb: 0xffde6a };
 
-export const ballTint = key => TINTS[key] ?? TINTS.pb;
+export const ballTint = key => TINTS[key] ?? BALL_ART[key]?.tint ?? TINTS.pb;
 const FRAME_MS = 1000 / 60; // utils/common.ts getFrameMs(1)
 const sin = (index, amplitude) => amplitude * Math.sin(index * (Math.PI / 128));
 const cos = (index, amplitude) => amplitude * Math.cos(index * (Math.PI / 128));
@@ -107,7 +108,7 @@ async function play(scene, ball, { shakes = 0, result, critical = false } = {}, 
 
   sound('se/pb_lock.wav');
   captureStars(scene, pb);
-  const flash = scene.add.sprite(pb.x, pb.y, 'pb', 'pb').setOrigin(pb.originX, pb.originY).setTintFill(0).setAlpha(0);
+  const flash = scene.add.sprite(pb.x, pb.y, 'pb', key).setOrigin(pb.originX, pb.originY).setTintFill(0).setAlpha(0);
   scene.field.add(flash);
 
   await Promise.all([
@@ -143,7 +144,8 @@ async function bounce(scene, pb, y1, y2, base, critical, sound) {
   }
 }
 
-export function openParticles(scene, x, y, key) { // also used for sending out (scene.summon)
+export function openParticles(scene, x, y, frame) { // also used for sending out (scene.summon)
+  const key = BALL_ART[frame]?.base ?? frame; // a drawn ball opens like its base ball
   if (key === 'pb' || key === 'gb') return defaultParticles(scene, x, y, key === 'pb' ? 48 : 96);
   if (key === 'ub') return fanParticles(scene, x, y, Array.from({ length: 10 }, (_, i) => [i * 25, 1, 1, 5, 8]));
   if (key === 'mb') {

@@ -56,7 +56,7 @@ export function mountTrainingFrame(stage, { f, words, stats, sizes, size, resetI
     + `<div class="picker sheet" role="dialog" aria-label="${esc(words.pick)}" hidden><p class="hd">${esc(words.pick)}</p><div class="about"></div><p class="warn" hidden></p>`
     + `<div><div class="k">${esc(words.sizeTitle)}</div>${stepperHtml(words.sizeTitle, { prev: words.prevPage, next: words.nextPage })}</div>`
     + `<div class="grid">${stats.map(stat => `<button type="button" class="stat" data-stat="${stat}">${sackSvg(colors[stat])}<span>${esc(words.stat[stat])}</span></button>`).join('')}</div>`
-    + `<button type="button" class="reset">${sackSvg(colors.reset)}<span>${esc(words.bag[resetId])} · ${esc(words.resetNote)}</span></button>`
+    + `<button type="button" class="reset">${sackSvg(colors.reset)}<span>${esc(words.bag[resetId])}${words.resetNote ? ` · ${esc(words.resetNote)}` : ''}</span></button>`
     + '</div>';
   stage.append(root);
   const $ = selector => root.querySelector(selector);

@@ -68,6 +68,10 @@ export const EV_STAT_MAX = 252, EV_TOTAL_MAX = 510;
 /** EVs given to the engine under Champions rules (0 stat points) */
 export const NO_EVS = Object.freeze(Object.fromEntries(STATS.map(s => [s, 0])));
 
+export const POINT_STAT_MAX = 32, POINT_TOTAL_MAX = 66;
+
+export const pointEvs = points => Object.fromEntries(STATS.map(s => [s, points?.[s] ?? 0]));
+
 const cache = new WeakMap(); // Dex -> Map(formatid -> rules)
 const wrapped = new WeakSet();
 
@@ -92,7 +96,7 @@ export function formatRules(sim, format = DEFAULT_FORMAT) {
 		stat: (baseStats, set, statName) => statModify.call(self, baseStats, rules.engineSet(set), statName),
 
 		engineSet: set => {
-			const own = champions ? { ...set, evs: NO_EVS } : set;
+			const own = champions ? { ...set, evs: pointEvs(set.points) } : set;
 			if (!hasOneSpecial(self.gen)) return own;
 			const ivs = own.ivs ? dvIvs(own.ivs) : {};
 			const special = own.evs ? Math.max(own.evs.spa ?? 0, own.evs.spd ?? 0) : 0;
@@ -128,7 +132,8 @@ export function dvIvs(ivs) {
 
 export function applyFormatRules(sim, battle) {
 	const rules = formatRules(sim, battle.format);
-	if ((rules.effort && !hasOneSpecial(rules.dex.gen)) || wrapped.has(battle)) return rules;
+
+	if (!hasOneSpecial(rules.dex.gen) || wrapped.has(battle)) return rules;
 	const statModify = battle.statModify;
 	battle.statModify = function (baseStats, set, statName) {
 		return statModify.call(this, baseStats, rules.engineSet(set), statName);

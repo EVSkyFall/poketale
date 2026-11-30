@@ -10,7 +10,7 @@ export const RUN_KINDS = ['-story-run', '-story-forfeit'];
 export function createRun({ sim, battle, names, wild, lang = DEFAULT_LANG }) {
   installRun(sim, battle, { wild });
   const text = (key, values) => baseText(key, values, lang);
-  const affix = nameWithAffix(lang, wild);
+  const affix = nameWithAffix(lang, wild, !!battle.storyRaid);
 
   function blockedText(check) {
     if (check.reason === 'trainer') return text('battle.noEscapeTrainer');
@@ -30,6 +30,8 @@ export function createRun({ sim, battle, names, wild, lang = DEFAULT_LANG }) {
     /** "Run" in this turn's command menu (view-api.md RunOption) */
     menu() {
       const check = checkRun(battle);
+
+      if (check.ok && battle.storyRaid) return { confirm: { text: ownText('own.forfeitQuestion', {}, lang), note: ownText('own.forfeitNote', {}, lang) } };
       if (check.ok) return {};
 
       if (check.reason === 'trainer' && checkForfeit(battle).ok) {
@@ -39,7 +41,7 @@ export function createRun({ sim, battle, names, wild, lang = DEFAULT_LANG }) {
     },
 
     choice() {
-      if (!wild) {
+      if (!wild && !battle.storyRaid) { // a Max Raid: running (always works, a loss - engine/run.mjs)
         if (!checkForfeit(battle).ok) throw new Error('Invalid player choice');
         return { forfeit: true };
       }

@@ -34,6 +34,8 @@ export const identName = ident => String(ident).split(': ').slice(1).join(': ');
 
 export const uidOf = (event, ident) => event.tag?.refs.find(ref => ref.text === ident)?.uid ?? null;
 
+export const movePlays = ({ kwArgs: kw = {} }) => !kw.miss && !kw.still;
+
 export function readEvent(event) {
   const actor = isIdent(event.args[0]) ? uidOf(event, event.args[0]) : null;
   const swap = event.kind === 'switch' || event.kind === 'drag';

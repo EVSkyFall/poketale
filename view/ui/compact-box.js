@@ -1,3 +1,5 @@
+export const RED_TINT = 0xff8c9c;
+
 export function straightRuns(sigs) {
   const out = [];
   let start = 0;

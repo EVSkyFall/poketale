@@ -3,9 +3,12 @@ import { expText } from '../director/steps-exp.js';
 import { viewWords } from '../view/words.js';
 import { STATS } from '../engine/mon.mjs';
 import { say } from './screen-text.mjs';
-import { namesFor, slotView, statModes, SUMMARY_PAGES, screenTab, ASKING } from './panel.mjs';
+import { namesFor, slotView, statModes, SUMMARY_PAGES, screenTab, ASKING, pointsOpen, pointsChanged } from './panel.mjs';
+import { formatRules } from '../engine/rules.mjs';
+import { pointsTotal, POINT_STAT_MAX, POINT_TOTAL_MAX } from './points.mjs';
 import { rememberableMoves, stateFormat, dynamaxLevelShown, hatched } from './state.mjs';
 import { statName } from './diary.mjs';
+import { chatGimmicks } from './gimmicks.mjs';
 import { MAX_IV, EV_STAT_MAX, EV_TOTAL_MAX } from './rules.mjs';
 
 const KEEP = 12;
@@ -22,15 +25,15 @@ function keep(key, make) {
   return value;
 }
 
+const inStory = ctx => { const gimmicks = chatGimmicks(ctx); return { ...(Number.isInteger(ctx.formGen) ? { battleGen: ctx.formGen } : {}), ...(gimmicks ? { gimmicks } : {}) }; };
 const outsideCtx = (ctx, state, lang, trainer, extra = {}) => ({ sim: ctx.sim, names: namesFor(lang, ctx.sim), lang, levelUp: ctx.levelUp, exp: ctx.exp, trainer,
-  battleFormat: stateFormat(state), customItems: state.customItems, ...extra });
-const inputs = (kind, mon, lang, trainer, state, extra) => JSON.stringify([kind, mon, lang, trainer ?? null, stateFormat(state), state.customItems ?? null, extra ?? null]);
+  battleFormat: stateFormat(state), customItems: state.customItems, autoPoints: !!state.autoPoints, ...inStory(ctx), ...extra });
+const inputs = (kind, mon, lang, trainer, state, ctx, extra) => JSON.stringify([kind, mon, lang, trainer ?? null, stateFormat(state), state.customItems ?? null, !!state.autoPoints,
+  inStory(ctx), extra ?? null]);
 
 const summaryOf = (mon, env) => {
-  const dynamaxShown = dynamaxLevelShown(env.state, env.ctx.status?.region ?? null);
-
-  const extra = { dynamaxShown, ...(Number.isInteger(env.ctx.formGen) ? { battleGen: env.ctx.formGen } : {}) };
-  return keep(inputs('summary', mon, env.lang, env.trainer, env.state, extra),
+  const extra = { dynamaxShown: dynamaxLevelShown(env.state, env.ctx.status?.region ?? null) };
+  return keep(inputs('summary', mon, env.lang, env.trainer, env.state, env.ctx, extra),
     () => outsideSummarySlot(outsideCtx(env.ctx, env.state, env.lang, env.trainer, extra), mon));
 };
 
@@ -47,6 +50,7 @@ export function screenView(screen, env) {
   const base = { kind: screen.kind, tab: screenTab(screen), back: true, backLabel: t('panel.sc.back'), navLabel: t('panel.sc.party'),
     right: '', nav: null, hero: null, band: null, hint: null, list: null, window: null };
   if (screen.kind === 'summary') return { ...base, ...summaryView(screen, mon, env, t) };
+  if (screen.kind === 'points') return { ...base, ...pointsView(screen, mon, env, t) };
   if (screen.kind === 'remember') return { ...base, ...rememberView(screen, mon, env, t) };
   return { ...base, ...learnView(screen, mon, env, t) };
 }
@@ -91,7 +95,7 @@ function summaryView(screen, mon, env, t) {
     if (summary.lock?.text) out.profile.lock = summary.lock.text;
   } else if (screen.page === 'stats') {
 
-    const modes = statModes(ctx).filter(mode => (mode === 'ivs' ? !!summary.ivs : mode === 'evs' ? !!summary.evs : true));
+    const modes = statModes(ctx).filter(mode => (mode === 'ivs' ? !!summary.ivs : mode === 'evs' ? !!summary.evs : mode === 'points' ? !!summary.points : true));
     const mode = modes.includes(screen.stat) ? screen.stat : modes[0];
 
     const cells = STATS.filter(stat => !(summary.oneSpecial && stat === 'spd')).map(stat => {
@@ -99,13 +103,18 @@ function summaryView(screen, mon, env, t) {
       const cell = { stat, label, up: mode === 'stats' && summary.nature?.plus === stat, down: mode === 'stats' && summary.nature?.minus === stat };
       if (mode === 'ivs') return { ...cell, value: summary.ivs[stat], of: MAX_IV, top: summary.ivs[stat] >= MAX_IV };
       if (mode === 'evs') return { ...cell, value: summary.evs[stat], of: EV_STAT_MAX, top: summary.evs[stat] >= EV_STAT_MAX };
+      if (mode === 'points') return { ...cell, value: summary.points[stat], of: POINT_STAT_MAX, top: summary.points[stat] >= POINT_STAT_MAX };
       return { ...cell, value: stat === 'hp' ? `${summary.stats.hp}/${summary.stats.maxhp}` : summary.stats[stat] };
     });
     const total = mode === 'evs' ? STATS.reduce((sum, stat) => sum + summary.evs[stat], 0) : 0; // (no total line in generations 1-2 - evsUncapped)
     const exp = summary.exp && { total: summary.exp.total.toLocaleString(lang), next: summary.exp.next.toLocaleString(lang), ratio: summary.exp.ratio,
       level: shown.level, nextLevel: summary.exp.next ? shown.level + 1 : null };
+    const points = mode === 'points' ? STATS.reduce((sum, stat) => sum + summary.points[stat], 0) : 0;
     out.stats = { title: t('panel.sc.page.stats'), modes: modes.map(id => ({ id, label: t(`panel.sc.mode.${id}`) })), mode, cells,
-      note: mode === 'evs' && !summary.evsUncapped ? { text: t('panel.sc.evNote', { n: total, max: EV_TOTAL_MAX }) } : null,
+      note: mode === 'evs' && !summary.evsUncapped ? { text: t('panel.sc.evNote', { n: total, max: EV_TOTAL_MAX }) }
+        : mode === 'points' ? { text: t('panel.sc.pointNote', { n: points, max: POINT_TOTAL_MAX }) } : null,
+
+      spread: mode === 'points' && pointsOpen(state, ctx, env.locked) ? { label: t('panel.sc.spreadPoints') } : null,
       exp: exp && { ...exp, title: t('panel.sc.exp'), labels: { total: words('pokemon-summary.expPoints'), next: words('pokemon-summary.nextLv') } },
 
       dmax: Number.isInteger(summary.dynamaxLevel) ? { label: t('panel.sc.dmaxLevel'), level: summary.dynamaxLevel, of: 10 } : null };
@@ -117,11 +126,41 @@ function summaryView(screen, mon, env, t) {
   return out;
 }
 
+export const BAR_SNAP_SHARE = 0.08;
+/** ... or this many CSS px from its right end, whichever is wider */
+export const BAR_SNAP_PX = 6;
+
+export function barValue(x, width, max) {
+  if (!(width > 0) || !Number.isFinite(x)) return null;
+  if (width - x <= Math.max(BAR_SNAP_PX, width * BAR_SNAP_SHARE)) return max;
+  return Math.round(Math.max(0, Math.min(1, x / width)) * max);
+}
+
+function pointsView(screen, mon, env, t) {
+  const { state, ctx, lang } = env;
+  const rules = formatRules(ctx.sim, stateFormat(state)), species = ctx.sim.Dex.species.get(mon.set.species);
+  const nature = ctx.sim.Dex.natures.get(mon.set.nature ?? '');
+  const statOf = (points, stat) => (stat === 'hp' ? rules.maxHp({ ...mon.set, points }) : rules.stat(species.baseStats, { ...mon.set, points }, stat));
+  const left = POINT_TOTAL_MAX - pointsTotal(screen.draft);
+  const rows = STATS.map(stat => {
+    const value = screen.draft[stat] ?? 0, now = statOf(screen.draft, stat), was = statOf(screen.start, stat);
+    return { stat, label: statName(stat, lang), up: nature.exists && nature.plus === stat, down: nature.exists && nature.minus === stat,
+      value, of: POINT_STAT_MAX, top: value >= POINT_STAT_MAX, less: value > 0, more: value < POINT_STAT_MAX && left > 0, now, was: was === now ? null : was };
+  });
+  const shown = slotView(mon, ctx, state, lang);
+  return {
+    title: t('panel.title.points'), right: `${shown.name} Lv${shown.level}`,
+    points: { left: t('panel.points.left', { n: left, max: POINT_TOTAL_MAX }), rows, less: t('panel.less'), more: t('panel.more'),
+      reset: t('panel.points.reset'), cancel: t('panel.points.cancel'), ok: t('panel.ok'), changed: pointsChanged(screen) },
+    window: screen.ask ? { text: t('panel.points.quitAsk'), options: [{ hit: { t: 'scPtQuit' }, label: t('panel.yes'), red: true }, { hit: { t: 'scPtStay' }, label: t('panel.no') }] } : null,
+  };
+}
+
 function rememberView(screen, mon, env, t) {
   const { ctx, lang, state } = env;
   const names = namesFor(lang, ctx.sim);
   const moves = rememberableMoves(ctx, mon, state);
-  const list = keep(inputs('remember', mon, lang, null, state, moves), () => rememberModel(outsideCtx(ctx, state, lang, null), mon, moves));
+  const list = keep(inputs('remember', mon, lang, null, state, ctx, moves), () => rememberModel(outsideCtx(ctx, state, lang, null), mon, moves));
   const at = Math.min(screen.move ?? 0, list.length - 1);
   const chosen = list[at];
   return {
@@ -152,7 +191,7 @@ function learnView(screen, mon, env, t) {
   let list;
   if (asking) {
     // the new move first, then the four known (picked on 'pick')
-    const plan = keep(inputs('learn', mon, lang, null, state, screen.move), () => learnModel(outsideCtx(ctx, state, lang, null), mon, screen.move));
+    const plan = keep(inputs('learn', mon, lang, null, state, ctx, screen.move), () => learnModel(outsideCtx(ctx, state, lang, null), mon, screen.move));
     const rows = [moveRow(plan.newMove, { i: 0, mark: t('panel.sc.newMove'), fresh: true }), ...plan.moves.map((move, i) => moveRow(move, { i: i + 1, pick: choosing }))];
     const at = Math.min(screen.show ?? 0, rows.length - 1);
     list = { rows, selected: at, detail: moveDetail(at ? plan.moves[at - 1] : plan.newMove, t), picking: choosing };

@@ -1,6 +1,7 @@
 import { esc } from './card.mjs';
 import { z } from './panel-zoom.mjs';
-import { ballFrame } from '../view/ui/bag.js';
+import { BALL_FRAMES } from '../view/ui/bag.js';
+import { pokeapiItemUrl } from '../view/sprites/sources.js';
 import { langPath } from '../view/lang-images.js';
 import { artSvg, pixelSvg } from '../view/amie-art.js';
 import { Z_ART, dmaxLevelColor, DMAX_LEVEL_EMPTY } from '../view/ui/z-art.js';
@@ -18,6 +19,7 @@ export const SHEET_FRAMES = Object.freeze({
 });
 // Drawn sizes: the sheets' pixels times these (then the panel's text scale)
 const TYPE_SCALE = 1.35, CATEGORY_SCALE = 1.35, BALL_SCALE = 1.5;
+const PA_BALL = Math.round(30 * (SHEET_FRAMES.balls.w * BALL_SCALE) / 22 * 10) / 10; // a PokeAPI ball picture drawn so its ball fills the badge
 
 const SHEET_LANGS = ['ko', 'en'];
 
@@ -73,6 +75,9 @@ export function screenCss(base) {
       + `background-size:${z(K.w * K.order.length * CATEGORY_SCALE)} ${z(K.h * CATEGORY_SCALE)};image-rendering:pixelated;vertical-align:middle;}`,
     `${C}-ball{flex:none;display:inline-block;width:${z(B.w * BALL_SCALE)};height:${z(B.h * BALL_SCALE)};margin-right:4px;background:url("${base}images/pb.png") no-repeat;`
       + `background-size:${z(B.w * BALL_SCALE)} ${z(B.sheetH * BALL_SCALE)};image-rendering:pixelated;vertical-align:middle;}`,
+
+    `${C}-ballpa{position:relative;flex:none;display:inline-block;width:${z(B.w * BALL_SCALE)};height:${z(B.h * BALL_SCALE)};margin-right:4px;overflow:hidden;vertical-align:middle;}`,
+    `${C}-ballpa img{position:absolute;left:50%;top:50%;width:${z(PA_BALL)};height:${z(PA_BALL)};max-width:none;margin:0;transform:translate(-50%,-50%);image-rendering:pixelated;}`,
     // pages and the stat switch
     `${C}-seg{display:flex;margin:0 0 9px;padding:2px;border:2px solid #789db7;border-radius:9px;background:#fff;box-shadow:0 2.5px 0 #466c87;}`,
     `${C}-seg button{flex:1;padding:4px 0 3px;border:0;border-radius:6px;background:transparent;color:#5d7486;font-size:${z(13)};cursor:pointer;}`,
@@ -144,6 +149,30 @@ export function screenCss(base) {
     `${C}-flowk{margin-right:auto;}`,
     `${C}-optred{color:#a32634;}`,
     `${C}-scr ${C}-wt{word-break:keep-all;overflow-wrap:anywhere;}`,
+
+    `${C}-ptgo{display:block;width:100%;margin-top:6px;padding:4px 8px;border:1.5px solid #789db7;border-radius:7px;background:#fff;color:#23435f;font-size:${z(12.5)};box-shadow:0 1.5px 0 #466c87;cursor:pointer;}`,
+    `${C}-ptgo:active,${C}-ptk:active,${C}-ptf button:active{transform:translateY(1px);box-shadow:none;}`,
+    `${C}-ptl{display:flex;justify-content:flex-end;margin:0 2px 6px;font-size:${z(12)};color:#3d5a70;} ${C}-ptl b{font-weight:400;color:#14304a;margin-left:4px;}`,
+
+    `${C}-ptgrid{display:grid;grid-template-columns:max-content ${z(26)} minmax(${z(40)},1fr) ${z(20)} ${z(26)} ${z(30)} ${z(26)};align-items:center;gap:4px 5px;font-size:${z(13)};}`,
+    `${C}-ptr{display:contents;}`,
+    `${C}-ptsep{grid-column:1/-1;height:1.5px;background:#eef2f5;}`,
+    `${C}-ptr ${C}-stk{white-space:nowrap;}`,
+    `${C}-ptk{display:flex;align-items:center;justify-content:center;height:${z(24)};padding:0;border:1.5px solid #789db7;border-radius:6px;background:#fff;color:#23435f;font-size:${z(15)};line-height:1;box-shadow:0 1.5px 0 #466c87;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;}`,
+    `${C}-ptk${C}-off{opacity:.35;cursor:default;box-shadow:none;}`,
+    `${C}-ptbar{display:block;height:${z(10)};border-radius:5px;background:#d4dfe7;overflow:hidden;box-shadow:inset 0 0 0 1px #c3d4e1;cursor:pointer;touch-action:manipulation;}`,
+    `${C}-ptbar span{display:block;height:100%;background:#4aa3e8;pointer-events:none;} ${C}-ptbar${C}-gold span{background:#e0b021;}`,
+    `${C}-ptn{font-weight:400;text-align:right;color:#14304a;} ${C}-ptn${C}-gold{color:#b8860b;}`,
+    `${C}-ptv{text-align:right;white-space:nowrap;color:#14304a;}`,
+
+    `${C}-ptw{text-align:right;white-space:nowrap;font-size:${z(10.5)};color:#8193a1;}`,
+    `${C}-ptarr{display:inline-block;width:0;height:0;margin:0 0 1px 3px;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent;border-left:5px solid #8193a1;vertical-align:middle;}`,
+
+    `@media (max-width:640px){${C}-ptgrid{grid-template-columns:max-content ${z(24)} minmax(${z(34)},1fr) ${z(19)} ${z(24)} ${z(27)} ${z(25)};column-gap:3px;}`
+      + ` ${C}-sec${C}-ptgrid{padding-left:7px;padding-right:7px;} ${C}-ptgrid ${C}-ptarr{margin-left:2px;}}`,
+    `${C}-ptf{display:flex;gap:6px;margin-top:8px;} ${C}-ptf span{flex:1;}`,
+    `${C}-ptf button{padding:5px 12px;border:1.5px solid #789db7;border-radius:7px;background:#fff;color:#23435f;font-size:${z(13)};box-shadow:0 1.5px 0 #466c87;cursor:pointer;}`,
+    `${C}-ptf ${C}-ptok{border-color:#d8434d;background:#d8434d;color:#fff;box-shadow:0 1.5px 0 #a32634;}`,
   ].join(' ');
 }
 
@@ -161,9 +190,13 @@ const categoryBadge = category => {
   const K = SHEET_FRAMES.categories, at = Math.max(0, K.order.indexOf(String(category).toLowerCase()));
   return `<span class="x-risu-pkbp-cat" style="background-position:calc(-${at * K.w * CATEGORY_SCALE}px * var(--pkbp-z)) 0" title="${esc(category)}"></span>`;
 };
-export const ballBadge = id => {
-  const B = SHEET_FRAMES.balls, y = B.y[ballFrame(id)] ?? B.y.pb;
-  return `<span class="x-risu-pkbp-ball" style="background-position:0 calc(-${y * BALL_SCALE}px * var(--pkbp-z))"></span>`;
+
+export const ballBadge = (id, picture = null) => {
+  const B = SHEET_FRAMES.balls, frame = Object.hasOwn(BALL_FRAMES, id) ? BALL_FRAMES[id] : null;
+  const url = frame === null && picture ? pokeapiItemUrl(id) : null;
+  const src = url ? picture({ url }) : null;
+  if (src) return `<span class="x-risu-pkbp-ballpa"><img src="${esc(src)}" alt="" loading="lazy"></span>`;
+  return `<span class="x-risu-pkbp-ball" style="background-position:0 calc(-${(B.y[frame] ?? B.y.pb) * BALL_SCALE}px * var(--pkbp-z))"></span>`;
 };
 
 export function screenHtml(view, lang, hit, helpers) {
@@ -185,8 +218,9 @@ export function screenHtml(view, lang, hit, helpers) {
       : `<button type="button" class="${hit({ t: 'scPage', page: p.id })}" aria-pressed="false">${esc(p.label)}</button>`)).join('')}</div>`);
   }
   if (view.band) out.push(`<div class="x-risu-pkbp-flow"><span class="x-risu-pkbp-flowk">${esc(view.band.step)}</span>${view.band.chips.map(c => `<span class="x-risu-pkbp-chip x-risu-pkbp-chipon">${esc(c)}</span>`).join('')}</div>`);
-  if (view.profile) out.push(profileHtml(view.profile, lang));
+  if (view.profile) out.push(profileHtml(view.profile, lang, helpers.picture));
   if (view.stats) out.push(statsHtml(view.stats, hit));
+  if (view.points) out.push(pointsHtml(view.points, hit));
   if (view.hint) out.push(`<div class="x-risu-pkbp-lab">${esc(view.hint)}</div>`);
   if (view.list) out.push(listHtml(view.list, lang, hit));
   return { head, strip, body: out.join('') };
@@ -220,9 +254,9 @@ const bondHtml = ({ band, text }) => {
     + `<div class="x-risu-pkbp-bond">${esc(text)}</div></div>`;
 };
 
-function profileHtml(profile, lang) {
+function profileHtml(profile, lang, picture) {
   const rows = profile.rows.map(r => {
-    if (r.key === 'ball') return row(r.label, `${ballBadge(r.ball)}${esc(r.text)}`);
+    if (r.key === 'ball') return row(r.label, `${ballBadge(r.ball, picture)}${esc(r.text)}`);
     if (r.key === 'tera') return row(r.label, typeBadge(r.type, lang));
     if (r.key === 'ot') return row(r.label, `<span class="x-risu-pkbp-blue">${esc(r.text)}</span>`);
     if (r.key === 'nature') {
@@ -248,7 +282,8 @@ function statsHtml(stats, hit) {
     const value = c.of ? `${c.value}<small>/${c.of}</small>` : esc(c.value);
     return `<div class="x-risu-pkbp-st2"><span class="x-risu-pkbp-stk${look}">${esc(c.label)}${c.up ? UP : c.down ? DOWN : ''}</span><b>${value}</b></div>`;
   }).join('');
-  const note = stats.note ? `<div class="x-risu-pkbp-foot">${esc(stats.note.text)}</div>` : '';
+  const note = (stats.note ? `<div class="x-risu-pkbp-foot">${esc(stats.note.text)}</div>` : '')
+    + (stats.spread ? `<button type="button" class="x-risu-pkbp-ptgo ${hit({ t: 'scPoints' })}">${esc(stats.spread.label)}</button>` : '');
   const exp = stats.exp;
 
   const dmax = stats.dmax ? `<div class="x-risu-pkbp-sec x-risu-pkbp-dmsec"><div class="x-risu-pkbp-dml"><span>${esc(stats.dmax.label)}</span><span class="x-risu-pkbp-dmc" role="img" aria-label="${esc(stats.dmax.label)} ${stats.dmax.level}/${stats.dmax.of}">`
@@ -257,6 +292,24 @@ function statsHtml(stats, hit) {
     + (exp ? sec(exp.title, row(exp.labels.total, esc(exp.total)) + row(exp.labels.next, esc(exp.next))
       + `<div class="x-risu-pkbp-expl"><span>Lv${exp.level}</span><span class="x-risu-pkbp-expb"><span style="width:${Math.round(exp.ratio * 1000) / 10}%"></span></span>${exp.nextLevel ? `<span>Lv${exp.nextLevel}</span>` : ''}</div>`) : '')
     + dmax;
+}
+
+function pointsHtml(points, hit) {
+  const key = (on, h, label, sign) => (on ? `<button type="button" class="x-risu-pkbp-ptk ${hit(h)}" aria-label="${esc(label)}">${sign}</button>`
+    : `<button type="button" class="x-risu-pkbp-ptk x-risu-pkbp-off" aria-disabled="true" aria-label="${esc(label)}">${sign}</button>`);
+  const rows = points.rows.map((r, at) => {
+    const look = r.up ? ' x-risu-pkbp-up' : r.down ? ' x-risu-pkbp-down' : '';
+    const fill = Math.round(r.value / r.of * 1000) / 10;
+    return `${at ? '<i class="x-risu-pkbp-ptsep"></i>' : ''}<div class="x-risu-pkbp-ptr"><span class="x-risu-pkbp-stk${look}">${esc(r.label)}${r.up ? UP : r.down ? DOWN : ''}</span>`
+      + key(r.less, { t: 'scPtStep', stat: r.stat, d: -1, hold: true }, points.less, '−')
+      + `<span class="x-risu-pkbp-ptbar${r.top ? ' x-risu-pkbp-gold' : ''} ${hit({ t: 'scPtSet', stat: r.stat, bar: r.of })}" role="slider" aria-label="${esc(r.label)}" aria-valuemin="0" aria-valuemax="${r.of}" aria-valuenow="${r.value}"><span style="width:${fill}%"></span></span>`
+      + `<b class="x-risu-pkbp-ptn${r.top ? ' x-risu-pkbp-gold' : ''}">${r.value}</b>`
+      + key(r.more, { t: 'scPtStep', stat: r.stat, d: 1, hold: true }, points.more, '+')
+      + `<span class="x-risu-pkbp-ptw">${r.was === null ? '' : `${r.was}<i class="x-risu-pkbp-ptarr"></i>`}</span><span class="x-risu-pkbp-ptv">${r.now}</span></div>`;
+  }).join('');
+  const foot = `<div class="x-risu-pkbp-ptf"><button type="button" class="${hit({ t: 'scPtReset' })}">${esc(points.reset)}</button><span></span>`
+    + `<button type="button" class="${hit({ t: 'scPtCancel' })}">${esc(points.cancel)}</button><button type="button" class="x-risu-pkbp-ptok ${hit({ t: 'scPtOk' })}">${esc(points.ok)}</button></div>`;
+  return `<div class="x-risu-pkbp-ptl">${esc(points.left)}</div><div class="x-risu-pkbp-sec x-risu-pkbp-ptgrid">${rows}</div>${foot}`;
 }
 
 function listHtml(list, lang, hit) {

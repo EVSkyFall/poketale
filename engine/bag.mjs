@@ -2,7 +2,7 @@ import { BALLS, ballModifier, captureValues, rollCapture } from './capture.mjs';
 import { awardCaptureExperience } from './exp.mjs';
 import { PARTY_MAX, toID } from './mon.mjs'; // above this, caught Pokemon go to the box
 import { itemId, customText } from '../story/custom-items.mjs';
-import { TOOL_TURNS, CHEER_STATS, CHEER_COUNT, ownsPokemon, ownsTrainer, cheerOwns } from '../story/tools.mjs';
+import { TOOL_TURNS, CHEER_STATS, CHEER_COUNT, ownsTrainer, cheerOwns } from '../story/tools.mjs';
 import { chooseEventAction, chooseParts, revive, sideLead } from './showdown-compat.mjs';
 import { trainerOf } from './seats.mjs';
 import { escapeWith } from './run.mjs';
@@ -113,6 +113,8 @@ export function installBag(sim, battle, options = {}) {
 		caught: new Set(options.caughtSpecies || []),
 		foods: options.foods ?? {},
 		tools: options.tools ?? {},
+
+		held: options.held ?? null,
 		toolsUsed: new Set(),
 		effects: [],
 		pending: new Map(),
@@ -128,6 +130,11 @@ export function installBag(sim, battle, options = {}) {
 		else if (bagItem(this, choice.item).tool) useTool(this, state, choice);
 		else useItem(sim, this, state, choice, this.sides[0], user);
 	});
+
+	if (state.held && Object.keys(state.held).length) {
+		battle.onEvent('SwitchIn', battle.format, function () { fireHeld(this, state); });
+		fireHeld(battle, state, { before: true });
+	}
 
 	const endTurn = battle.endTurn;
 	battle.endTurn = function (...args) {
@@ -245,14 +252,12 @@ const toolOwner = (state, id) => state.tools[id].owner ?? '';
 
 function toolTarget(battle, owner) {
 	const foes = foesOut(battle);
-	const pokemon = foes.find(foe => ownsPokemon(owner, foe));
-	if (pokemon) return { pokemon };
 	const titles = !!battle.storyBag?.options?.namedTitles;
 	const japanese = !!battle.storyBag?.options?.namedJapanese; // a battle started from the rule namedJapanese (the same)
 	const trainer = [...new Set(foes.map(trainerName))].find(t => ownsTrainer(owner, t, { titles, japanese }));
 	return trainer ? { trainer, pokemon: foes.find(foe => trainerName(foe) === trainer) } : null;
 }
-const sameTarget = (effect, bound) => (bound.trainer ? effect.trainer === bound.trainer : effect.uid === bound.pokemon.m.uid);
+const sameTarget = (effect, bound) => effect.trainer === bound.trainer;
 
 function checkTool(battle, state, id, item, choice) {
 	if (state.toolsUsed.has(id)) return fail('toolused');
@@ -282,7 +287,8 @@ function useTool(battle, state, choice) {
 	if (!checkTool(battle, state, choice.item, item, choice).ok) {
 		const who = (tag === 'cheer' ? battle.sides[0].pokemon.find(p => p.m.uid === choice.target) : toolTarget(battle, toolOwner(state, choice.item))?.pokemon)
 			?? battle.sides[0].active.find(p => p && !p.fainted);
-		if (who) line(who, '[fail]');
+		const owner = tag === 'cheer' ? '' : toolOwner(state, choice.item).trim(); // taunt / distract: the trainer it is for, as written
+		if (who) line(who, '[fail]', ...(owner ? [`[trainer] ${owner}`] : []));
 		return;
 	}
 	state.toolsUsed.add(choice.item);
@@ -296,24 +302,51 @@ function useTool(battle, state, choice) {
 	}
 	const bound = toolTarget(battle, toolOwner(state, choice.item));
 	state.effects = state.effects.filter(e => !(e.tag === tag && sameTarget(e, bound)));
-	state.effects.push({ tag, item: choice.item, until: battle.turn + TOOL_TURNS, ...(bound.trainer ? { trainer: bound.trainer } : { uid: bound.pokemon.m.uid }) });
-	line(bound.pokemon, ...(bound.trainer ? [`[trainer] ${bound.trainer}`] : []));
+	state.effects.push({ tag, item: choice.item, until: battle.turn + TOOL_TURNS, trainer: bound.trainer });
+	line(bound.pokemon, `[trainer] ${bound.trainer}`);
 }
+
+function fireHeld(battle, state, { before = false } = {}) {
+	for (const pokemon of battle.sides[0].active) {
+		if (!pokemon || pokemon.fainted || battle.ended) continue;
+		const tool = state.held[pokemon.m?.uid];
+		if (!tool || state.toolsUsed.has(tool.id)) continue;
+		const item = { name: customText({ customItems: { [tool.id]: tool } }, tool.id) ?? tool.name, tool: tool.tag };
+		const line = (target, ...more) => battle.add('-story-tool', target, target.m.uid, tool.id, item.name, tool.tag, ...more, `[held] ${pokemon}`);
+		if (tool.tag === 'cheer') {
+			if (!cheerOwns(tool, pokemon) || pokemon.volatiles['embargo'] || !cheerStats(pokemon).length) continue;
+			state.toolsUsed.add(tool.id);
+			line(pokemon);
+			const stats = cheerStats(pokemon), picked = [];
+			while (picked.length < CHEER_COUNT && stats.length) picked.push(stats.splice(battle.random(stats.length), 1)[0]);
+			battle.boost(Object.fromEntries(CHEER_STATS.filter(stat => picked.includes(stat)).map(stat => [stat, 1])), pokemon, pokemon, toolEffect(item, tool.id));
+			continue;
+		}
+		if (state.options.wild || !TOOL_TAGS.has(tool.tag)) continue;
+		const bound = toolTarget(battle, tool.owner ?? '');
+		if (!bound || state.effects.some(e => e.tag === tool.tag && sameTarget(e, bound) && e.until >= battle.turn)) continue;
+		state.toolsUsed.add(tool.id);
+
+		state.effects.push({ tag: tool.tag, item: tool.id, until: battle.turn + TOOL_TURNS - (before ? 1 : 0), trainer: bound.trainer });
+		line(bound.pokemon, `[trainer] ${bound.trainer}`);
+	}
+}
+const TOOL_TAGS = new Set(['taunt', 'distract']);
 
 function endTools(battle, state) {
 	const over = state.effects.filter(e => e.until <= battle.turn);
 	if (!over.length) return;
 	state.effects = state.effects.filter(e => e.until > battle.turn);
 	for (const e of over) {
-		const pokemon = foesOut(battle).find(foe => (e.trainer ? trainerName(foe) === e.trainer : foe.m.uid === e.uid));
-		if (pokemon) battle.add('-story-toolend', pokemon, pokemon.m.uid, e.tag, ...(e.trainer ? [`[trainer] ${e.trainer}`] : []));
+		const pokemon = foesOut(battle).find(foe => trainerName(foe) === e.trainer);
+		if (pokemon) battle.add('-story-toolend', pokemon, pokemon.m.uid, e.tag, `[trainer] ${e.trainer}`);
 	}
 }
 
 export function toolsOn(battle, pokemon) {
 	const state = battle.storyBag;
 	if (!state?.effects?.length || !pokemon || !isFoe(pokemon)) return [];
-	return [...new Set(state.effects.filter(e => battle.turn <= e.until && (e.trainer ? e.trainer === trainerName(pokemon) : e.uid === pokemon.m.uid))
+	return [...new Set(state.effects.filter(e => battle.turn <= e.until && e.trainer === trainerName(pokemon))
 		.map(e => e.tag))];
 }
 

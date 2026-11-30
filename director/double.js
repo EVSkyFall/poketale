@@ -25,22 +25,26 @@ export const joinParts = parts => (parts.some(part => typeof part === 'object') 
 async function forcedSwitches(ctx, request) {
   const reviving = isReviving(request);
   const party = ctx.partySlots(request, { reviving });
+
+  const partnerSlot = i => (ctx.ownerAt?.(i) ? 'switch' : null);
   return forcedPicks(request, party, async (i, chosen) => {
     const slots = withChosen(ctx, party, chosen);
     const partner = ctx.partner?.();
     const choice = await ctx.view.chooseSwitch({ party: slots, forced: true, position: positionAt(0, i), ...(reviving ? { revive: true } : {}),
       ...(partner ? { partner } : {}) });
     return { text: ctx.switchChoice(choice, slots, { reviving }), slot: choice.slot };
-  });
+  }, partnerSlot);
 }
 
-export async function forcedPicks(request, party, pickOwn) {
+export async function forcedPicks(request, party, pickOwn, auto = () => null) {
   const reviving = isReviving(request);
   const chosen = new Set();
   const open = () => party.map((slot, j) => j).filter(j => !chosen.has(j)
     && (reviving ? party[j].fainted : !party[j].fainted && !party[j].active));
   const picks = [];
   for (const asked of request.forceSwitch) {
+    const given = asked ? auto(picks.length) : null;
+    if (given) { picks.push(given); continue; }
     const candidates = asked ? open() : [];
     if (!candidates.length) { picks.push('pass'); continue; }
     const pick = await pickOwn(picks.length, chosen, candidates);
@@ -58,6 +62,8 @@ async function commands(ctx, request) {
   for (let i = 0; i < request.active.length;) {
     const auto = autoPick(battle, request, i);
     if (auto) { picks[i++] = auto; continue; }
+
+    if (ctx.ownerAt?.(i)) { picks[i] = await ctx.partnerPart(request, i); i++; continue; }
 
     const asked = picks.some(pick => typeof pick === 'object');
     const chosen = new Set(picks.filter(pick => pick?.slot !== undefined).map(pick => pick.slot));
@@ -115,7 +121,7 @@ function commandOptions(ctx, request, i, chosen, taken, { back, used }) {
   const dynamax = maxMoveOptions(ctx, request, used.gimmick ? { ...gimmicks, dynamax: false } : gimmicks, i, pokemon,
     entry => firstFoe(zWhere(entry), pokemon) ?? anyFoe(), entry => ({ target: targetOf(zWhere(entry)) }));
   const party = withChosen(ctx, ctx.partySlots(request, { trapped: !!active.trapped }), chosen);
-  const partner = ctx.partner?.(); // the party screen's partner page (a tag battle) - view only
+  const partner = ctx.partner?.();
   return {
     position: positionAt(0, i), ...(back ? { back: true } : {}), moves, canSwitch: true, party, ...(partner ? { partner } : {}),
 

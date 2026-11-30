@@ -1,6 +1,7 @@
 import * as sim from '../../engine/browser-engine.mjs';
-import { findBlocks, findTags, findMarks, markText, parseBattle, parseAct, actBlock, actsIn, hashKey, messageId, battlesIn, battlesInText, blockAnchorIn, stripForPrompt, blockCuts, hasBlocks } from '../../story/blocks.mjs';
-import { readTable, writeTable, tableStatus, createFolds, applyBattles, toEngineSpec, pruneTable, stateVars, computeState, nextStageSpec, battlesBefore, stageOf, backToBack, battleRecord, hatchedParty, toolsIn, ownsExpShare } from '../../story/state.mjs';
+import { findBlocks, findTags, findMarks, markText, parseBattle, parseAct, actBlock, actsIn, hashKey, messageId, battlesIn, battlesInText, blockAnchorIn, stripForPrompt, blockCuts, hasBlocks, zonesInText, blockScene } from '../../story/blocks.mjs';
+import { readTable, writeTable, tableStatus, createFolds, applyBattles, toEngineSpec, pruneTable, stateVars, computeState, nextStageSpec, battlesBefore, stageOf, backToBack, battleRecord, hatchedParty, toolsIn, ownsExpShare, levelUpMoves, blockShape, crossEra, abilityRecord, inRule, formatNumbers } from '../../story/state.mjs';
+import { formatGenOf } from '../../engine/generation.mjs';
 import { unreadableLine, isUnreadable } from '../../story/stored.mjs';
 import { withLocksOf } from '../../engine/input.mjs';
 import { withItemTags } from '../../story/custom-items.mjs';
@@ -8,7 +9,7 @@ import { WHAT, failed, refused, ruleError, failureNote, failureText, ruleText } 
 import { LOCK_FREE, namesFor, heldUids, arrivalBase } from '../../story/panel.mjs';
 import { spriteIdOf, displayName } from '../../engine/mon.mjs';
 import { personaName, userName } from './persona.js'; // my name (engine p1, original trainer)
-import { renderBattleCard, renderCardTail, renderCollapsed, renderDiscarded, wrapRecent, renderStoryChip, battleTitle, blockBalls, SEND_MS } from '../../story/card.mjs';
+import { renderBattleCard, renderCardTail, renderCollapsed, renderDiscarded, wrapRecent, renderStoryChip, battleTitle, blockBalls, asOpened, SEND_MS } from '../../story/card.mjs';
 import { MARK, surveyBattles, battlePhase, cardResult, setMark, setFollow, setOpenedAt, hasFollowMarks, findBlockMessage, removeResult, placeResult, resultPlace,
   lostResult, restoreResult, takeBackResult, putBackResult, undoable, storyEndFixes, recordStoryEnds, readLast, writeLast, findOocs, unwrapOocs, readBattleAt,
   rekeyBattles, currentKey, battleMoves } from '../../story/chat.mjs';
@@ -19,6 +20,12 @@ import * as acts from '../../story/acts.mjs';
 import { renderDiary, resultEvents, renderForge, forgeKindOf, commandLines } from '../../story/diary.mjs';
 import { forgeKey, forgeAt, mayForge, forgeRequest, runForge, appendBattle, FORGE_MODE, withUserName } from '../../story/forge.mjs';
 import { fishCast as castNow, appendCast } from '../../story/fishing.mjs';
+import { zoneExplore, appendZone, zoneTell, zonePick, zoneView, zoneDen, zoneWish, zonePlace, denNow } from '../../story/zone.mjs';
+import { raidSpec, raidCatch, denRewards, denBalls, blockDen, raidBlockBattle, blockRaidSpec, denZone } from '../../story/dens.mjs';
+import { raidRule } from '../../engine/raid.mjs';
+import { isBall } from '../../engine/bag.mjs';
+import { rowRuleOf } from '../../story/gimmicks.mjs';
+import { zoneRecordOf, isTry, zoneLedger } from '../../story/zone-ledger.mjs';
 import { drawingJobs } from '../../story/asset-maid.mjs'; // Asset Maid drawing in a chat (only read - drawHold)
 import { resultMark, resultTakenBack, chatMovedOn, markNow } from '../../story/result-guard.mjs'; // a result taken back by Asset Maid's late write (guardResult)
 import { showToast } from './toast.js'; // a failure of the forge button shows only for a moment
@@ -26,15 +33,17 @@ import { turnSpan } from '../../story/narrate.mjs';
 import { resultLine, prizeItem, RESULT_LINE_RE } from '../../story/prompts.mjs';
 import { outcomeOf } from '../../story/outcome.mjs';
 import { SAVE_VAR, readSave, saveStatus, freshAttempt, retryAttempt, startSpec, setAuto, leaveAttempt, commitAttempt, addSend, sentPoint, sentAll, holdsAuto, partFor } from '../../story/save.mjs';
-import { sendRange, buildOoc, insertOoc, markOoc, oocAhead, replyTo, sendWait, ownStarts } from '../../story/send.mjs';
+import { sendRange, buildOoc, insertOoc, markOoc, oocAhead, replyTo, sendWait, ownStarts, illusionsOf } from '../../story/send.mjs';
 import { withGuide } from '../../story/guide.mjs';
 import { setLore, loreInLine, varTexts, writeVars, trainerLore, writeTrainerLore, loreRuleOf } from '../../story/lore.mjs';
+import { chatGimmicks } from '../../story/gimmicks.mjs';
 import { fixPrompt, mayHold, holds, varsIn, sameVars } from '../../story/prompt-fix.mjs'; // the prompt right before it is sent (fixRequest)
-import { applyCompat, compatLang, bagMoney, dropTaken, statusIn, battleScene, latestStatus, compatTravelVars, earlierRegion } from '../../story/compat.mjs';
+import { applyCompat, compatLang, bagMoney, dropTaken, battleScene, compatTravelVars, COMPAT_STRENGTH, otherBotChat, useBotJudgement, botJudged, ownMoneyShown } from '../../story/compat.mjs';
+import { sceneIn, latestScene, sceneRegionBefore } from '../../story/scene.mjs';
 import { victoryChoices } from '../../story/settlement.mjs';
 import { rerollSnapshot, restartSpec, snapshotResult } from '../../director/index.js';
-import { waitingTrainer } from '../../engine/core.mjs';
-import { ruleFormat } from '../../engine/rules.mjs';
+import { waitingTrainer, battleShape } from '../../engine/core.mjs';
+import { ruleFormat, DEFAULT_GEN, DEFAULT_FORMAT } from '../../engine/rules.mjs';
 import { loadLevelUp, EXP_TABLE } from './level-tables.js';
 import { createFetchBytes } from './fetch-bytes.js';
 import { viewPictureWays } from './picture-route.js'; // the picture route the battle view takes (pictureWays option)
@@ -44,12 +53,19 @@ import { deviceStore, DEVICE_SETTINGS, deviceValue, withDevice, sharedPart, devi
 import { panelLift } from '../../story/panel-html.mjs'; // the widest a dragged panel may go
 import { DEFAULT_SETTINGS, DEFAULT_LOOK, settingsUnreadable, LANG_OPEN, hostLang, loadSettings, saveSettings, normalizeSettings, SEND_FORMATS, PANEL_OPEN_CHOICES, mountSettings, mountPreparing, botEnabled, botKey, botsSwitched, lookOf, chosenGender, adoptOldLook, commandsOn, auxOn, IMPORT_NAMES_SHOWN, volumeFeed } from './settings.js';
 import { mountImportScreen } from './import-screen.js';
-import { makeDraft, importOffer, importOfferAi, importTurn, handBack, commitImport, commitDebugHeal, commitDebugBadges, readImports, cancelImport, inForce, newMonDraft, currentMonDraft, friendshipLockDraft } from '../../story/import.mjs';
+import { mountSlotScreen } from './slot-screen.js';
+import { readSlots, writeSlot, deleteSlot, makeSlot, chatSettingsOf, applySlotSettings, hasRecords, slotView, readSlotText, slotText, slotFileName, fileFailure, slotSeen, SLOT_CHANGED } from '../../story/slots.mjs';
+import { makeDraft, importOffer, importOfferAi, importTurn, handBack, commitImport, commitSlotLoad, commitDebugHeal, commitDebugBadges, readImports, cancelImport, inForce, importPlace, newMonDraft, currentMonDraft, friendshipLockDraft } from '../../story/import.mjs';
 import { importAiMessages, readAiParty, aiFailedFound } from '../../story/import-ai.mjs';
-import { readSettingChanges, recordSettingChange, settingsBehind, rulesAt } from '../../story/setting-changes.mjs';
-import { worldBehind, recordWorldChange } from '../../story/compat-world.mjs';
-import { readBattleRule, recordBattleRule, battleRuleNow, chatNowCtx, chatSettings, numbersRule, newChatStart, recordNewChatStart, optionsBehind, recordOptions } from '../../story/battle-rule.mjs';
+import { readSettingChanges, recordSettingChange, settingsBehind, rulesAt, ruleValues } from '../../story/setting-changes.mjs';
+import { worldBehind, recordWorldChange, shopGameAt } from '../../story/compat-world.mjs';
+import { BADGE_REGIONS } from '../../story/badges.mjs';
+import { readBattleRule, battleRuleNow, chatNowCtx, foldCtxAt, rowsApart, ranCtx, abilityEraOf, chatSettings, numbersRule, newChatStart, recordNewChatStart, optionsBehind, recordOptions,
+  chatRulesNow, chatRulesDue, recordChatRulesStart, writeChatRules } from '../../story/battle-rule.mjs';
+import { readChatRules, levelChoices } from '../../story/chat-rules.mjs'; // the battle tab's rows are each chat's own from 0.1.1
 import { readBattlesOff, battlesOff, setBattlesOff } from '../../story/battles-off.mjs';
+import { battleWallet } from '../../story/wallet-chat.mjs'; // our wallet in a chat of another bot: a battle's prize or loss
+import { readGameWorld, gameWorldOf, setGameWorld, inGame } from '../../story/game-world.mjs';
 import { loadPicture, savePicture, adoptOldPicture, entryMe } from './my-picture.js';
 import { voicePackStore } from './voice-pack-store.js'; // the player's voice packs - this device's store (public PR #12)
 import { storyCss, sheetCss, SHEET_CLASS } from '../../story/style.mjs';
@@ -60,7 +76,9 @@ import { parseRecolorKey, recoloredFace } from '../../view/sprites/recolor.js'; 
 import { battleNamesIn } from './names.js';
 import { say } from '../../story/screen-text.mjs';
 import { createShopCards, SHOP_ACTIONS } from './shop-card.js'; // shop cards (<pkb-shop> blocks) and their buttons
+import { createZoneCards, ZONE_ACTIONS } from './zone-card.js'; // wild zone cards (<pkb-zone> blocks) and their buttons
 import { shopsInText } from '../../story/shop.mjs';
+import { safariZoneAt } from '../../story/safari-zone.mjs';
 
 const SPRITE = id => `https://play.pokemonshowdown.com/sprites/gen5/${id}.png`;
 const TRAINER = id => `https://play.pokemonshowdown.com/sprites/trainers/${id}.png`;
@@ -76,6 +94,12 @@ const storyCtx = () => ctxPromise ??= loadLevelUp().then(levelUp => (ctxNow = { 
 let ctxNow = null;
 
 let settings = { ...DEFAULT_SETTINGS };
+
+const chatValuesOf = chat => {
+  const own = chat ? readChatRules(chat).values : null;
+  const values = own ? { ...settings, ...own } : { ...settings, myGimmicks: null };
+  return { ...values, effectItems: values.effectItems === true };
+};
 
 let settingsStatus = 'none';
 export const currentSettings = () => settings;
@@ -105,17 +129,46 @@ async function characterAt(charIndex, chat, { fresh = false } = {}) {
   return info;
 }
 
+async function isGreeting(pass, text) {
+  const character = await risuai.getCharacterFromIndex(pass.charIndex).catch(() => null);
+  if (!character || character.type === 'group') return false;
+  const at = pass.chat?.fmIndex;
+  return (at === -1 ? character.firstMessage : character.alternateGreetings?.[at]) === text;
+}
+
 const isOn = x => !!x && botEnabled(settings, x.bot);
 
+const chatKey = place => place.chatId ?? `#${place.charIndex}:${place.chatIndex}`;
+
+const chatBots = new Map();
+
+const chatPlaces = new WeakMap();
+
+const botOfChat = chat => {
+  const place = chat?.id ? { chatId: chat.id } : chat && typeof chat === 'object' ? chatPlaces.get(chat) : null;
+  return place ? chatBots.get(chatKey(place)) : undefined;
+};
+
+const copyChat = chat => {
+  const copy = structuredClone(chat), place = chatPlaces.get(chat);
+  if (place) chatPlaces.set(copy, place);
+  return copy;
+};
+
 /** Marks to find the chat again (locate below) */
-const targetOf = (charIndex, chatIndex, chat, character) => ({ chaId: character?.chaId ?? null, chatId: chat?.id ?? null, charIndex, chatIndex });
+const targetOf = (charIndex, chatIndex, chat, character) => {
+  const target = { chaId: character?.chaId ?? null, chatId: chat?.id ?? null, charIndex, chatIndex };
+  if (chat && typeof chat === 'object') chatPlaces.set(chat, target);
+  if (target.chaId) chatBots.set(chatKey(target), target.chaId);
+  return target;
+};
 /** Name of one chat - by position for a chat that had no chat id */
-const idOf = target => `${target.chaId}:${target.chatId ?? `#${target.charIndex}:${target.chatIndex}`}`;
+const idOf = target => `${target.chaId}:${chatKey(target)}`;
 
 const textKey = chat => JSON.stringify((chat?.message ?? []).map(m => [m?.chatId ?? null, String(m?.data ?? '')]));
 
 const unreadableChat = chat => [tableStatus(chat), saveStatus(chat), acts.queueStatus(chat), readImports(chat).status, readSettingChanges(chat).status, readBattlesOff(chat).status,
-  readBattleRule(chat).status].some(isUnreadable);
+  readBattleRule(chat).status, readChatRules(chat).status].some(isUnreadable);
 
 function makePass(charIndex, chatIndex, chat, character, seq) {
   const target = targetOf(charIndex, chatIndex, chat, character);
@@ -146,7 +199,8 @@ function makePass(charIndex, chatIndex, chat, character, seq) {
     grows(text) { const bottom = String(chat.message?.at(-1)?.data ?? ''); return text.startsWith(bottom) && (bottom !== '' || quietIn(this.id) > 0); },
 
     get key() {
-      return memo('key', () => JSON.stringify([this.id, this.text,
+
+      return memo('key', () => JSON.stringify([this.id, this.text, otherBotChat(chat),
         Object.entries(chat.scriptstate ?? {}).filter(([k]) => k.startsWith('$pkb_') || stateVars().includes(k)).sort(([a], [b]) => (a < b ? -1 : 1))]));
     },
 
@@ -209,12 +263,17 @@ function changed() {
   }
 }
 
+async function nowCtx(chat) {
+  const now = chatNowCtx(chat, await storyCtx());
+  return { ...now, status: latestScene(chat), badgeGames: badgeGamesNow(chat, now) };
+}
+
 export async function storyNow({ fresh = false } = {}) {
   const pass = fresh ? await readPass() : await sharedPass();
   if (!pass) return null;
   const on = isOn(pass);
   return { id: pass.id, target: pass.target, on, chat: pass.chat, key: pass.key, lang: currentLang(pass.chat), unreadable: on && pass.unreadable, compat: on && compatBots.has(pass.target?.chaId),
-    state: on ? await pass.state() : null, before: on ? await pass.before() : null, ctx: on ? { ...chatNowCtx(pass.chat, await storyCtx()), status: latestStatus(pass.chat) } : null, battle: on ? (({ key, phase }) => ({ key, phase }))(battleIn(pass)) : null,
+    state: on ? await pass.state() : null, before: on ? await pass.before() : null, ctx: on ? await nowCtx(pass.chat) : null, battle: on ? (({ key, phase }) => ({ key, phase }))(battleIn(pass)) : null,
     debug: on && settings.debug, aux: on ? auxSwitch(pass) : null, offer: on ? await offerOf(pass) : null };
 }
 
@@ -261,25 +320,42 @@ export async function hideWindow(owner) {
   if (at === windows.length) await syncWindow(); // it was on top - the screen below (or hide the window)
 }
 
+async function windowDown(work) {
+  let lowered = false;
+  const lower = async () => { lowered = true; await risuai.hideContainer(); frameHidden(); };
+  const run = windowLine.then(() => work(lower));
+  windowLine = run.catch(() => {});
+  try { return await run; } finally { if (lowered) await syncWindow(); }
+}
+
 const permits = new Map();
 
 export async function askPermission(name, ask = () => risuai.requestPluginPermission(name)) {
   if (permits.has(name)) return permits.get(name);
-  let lowered = false;
-  const run = windowLine.then(async () => {
+  return windowDown(async lower => {
     if (permits.has(name)) return permits.get(name); // answered while this ask waited in line
-    lowered = true;
-    await risuai.hideContainer();
-    frameHidden();
-    const granted = (await ask()) === true;
-    permits.set(name, granted);
-    return granted;
+    try {
+      await lower();
+      const granted = (await ask()) === true;
+      permits.set(name, granted);
+      return granted;
+    } catch (error) {
+      console.warn('[poke-battle] 권한을 묻지 못함', error);
+      return false;
+    }
   });
-  windowLine = run.catch(() => {});
-  try { return await run; } catch (error) {
-    console.warn('[poke-battle] 권한을 묻지 못함', error);
-    return false;
-  } finally { if (lowered) await syncWindow(); }
+}
+
+let writeAnswered = false;
+
+function hostWrite(write) {
+  if (writeAnswered) return write();
+  return windowDown(async lower => {
+    if (!writeAnswered && windows.length) await lower();
+    const done = await write();
+    writeAnswered = true;
+    return done;
+  });
 }
 
 let active = null;
@@ -341,7 +417,7 @@ async function facesWaited() {
   return true;
 }
 
-const pictureOptions = (key, chat) => ({ key, silhouette: settings.silhouette, chat, player: playerGender });
+const pictureOptions = (key, chat) => ({ key, silhouette: settings.silhouette || inGame(chat), chat, player: playerGender });
 
 let playerGender = DEFAULT_LOOK.gender;
 
@@ -375,6 +451,14 @@ function progressBalls(progress, origin) {
   return { mine: ballsOf(teamOf(result, 'p1')), theirs: foes[0], ...(foes[1] ? { foePartner: foes[1] } : {}) };
 }
 
+function openedKind(pass, key, spec) {
+  const stage = active?.key === key && pass?.id === idOf(active.origin) ? active.origin.stage : startSpec(pass?.save ?? null, key);
+  if (stage) return battleShape(stage).kind;
+  let formatid = null;
+  try { formatid = pass?.chat && !pass.unreadable ? battleRuleNow(pass.chat, settings).format : null; } catch { /* the rule's default */ }
+  return blockShape(spec, { formatid });
+}
+
 function cardView(pass, key, body) {
   const lang = currentLang(pass?.chat);
   const info = pass?.survey.battles.get(key);
@@ -386,13 +470,17 @@ function cardView(pass, key, body) {
   const status = active?.key === key && active.origin.phase === 'starting' && pass?.id === idOf(active.origin)
     ? battlePhase(pass.survey, pass.save?.attempt ?? null).card(key) : battle.card(key);
 
-  const shown = spec && { ...spec, place: battleScene(spec, info ? statusIn(pass.chat.message[info.index]) : null).place };
+  const zoneRaid = !!pass && !!zoneBattlesOf(pass).get(key)?.raid, raidOff = !zoneRaid && !!spec?.raid && !raidsOpenIn(pass?.chat);
 
-  return { lang, key, spec: shown ?? { wild: false, team: [], place: 'plains', time: null, boss: false }, errors: spec ? [] : errors,
+  const kind = spec?.double && !zoneRaid && (!spec.raid || raidOff) ? openedKind(pass, key, spec) : null;
+  const shown = spec && asOpened({ ...spec, place: battleScene(spec, info ? sceneIn(pass.chat, info.index) : null).place,
+    ...(zoneRaid ? { raid: true } : {}), ...(raidOff ? { raid: undefined } : {}) }, kind);
+
+  return { lang, key, spec: shown ?? { wild: false, team: [], place: 'plains', time: null, boss: false }, errors: spec ? [] : errors, ...(raidOff ? { raidOff } : {}),
     warnings: spec ? errors : [], latest: pass?.lastBattleKey === key, status, result: cardResult(info),
 
-    leave: status === 'locked' && battle.phase === 'parked' && !settings.iron,
-    progress: status === 'progress' ? (battle.phase === 'parked' ? save?.attempt?.balls ?? undefined : active.progress) : undefined, faces: faces(spec, key, pass?.chat ?? null), iron: settings.iron,
+    leave: status === 'locked' && battle.phase === 'parked' && !chatValuesOf(pass?.chat).iron && !zoneBattlesOf(pass).has(battle.key),
+    progress: status === 'progress' ? (battle.phase === 'parked' ? save?.attempt?.balls ?? undefined : active.progress) : undefined, faces: faces(spec, key, pass?.chat ?? null), iron: chatValuesOf(pass?.chat).iron,
 
     sent: status === 'done' && !!pass && sentAll(pass.chat, key, info?.result?.turns ?? 0, save),
 
@@ -420,7 +508,7 @@ async function onDisplay(text) {
 
   const at = pass.at(text), reading = pass.readAt(at);
   const found = findBlocks(shown, reading), tags = findTags(shown), marks = findMarks(shown), stories = findOocs(shown);
-  const blocks = [...battlesInText(shown, messageId(pass.chat.message?.[at], at), reading), ...found.filter(b => b.kind !== 'battle' && b.kind !== 'shop')];
+  const blocks = [...battlesInText(shown, messageId(pass.chat.message?.[at], at), reading), ...found.filter(b => b.kind !== 'battle' && b.kind !== 'shop' && b.kind !== 'zone')];
   changed();
   checkEnded(pass);
 
@@ -433,12 +521,16 @@ async function onDisplay(text) {
 
     ...stories.map((s, i) => ({ ...s, what: 'story', html: i ? '' : chip, end: s.end + /^\s*/.exec(shown.slice(s.end))[0].length })),
     ...shopsInText(shown, messageId(pass.chat.message?.[at], at), reading).map(s => cut({ ...s, what: 'shop' })),
+
+    ...zonesInText(shown, messageId(pass.chat.message?.[at], at), reading).map((z, n, all) => cut({ ...z, what: n === all.length - 1 ? 'zone' : 'block' })),
     ...cuts.filter(c => !c.block).map(c => ({ ...c, what: 'loose' }))]
     .sort((a, b) => b.start - a.start);
   let out = shown, drew = false;
   for (const piece of pieces) {
     let html = '';
-    if (piece.what === 'block' && piece.kind === 'battle') {
+    if (piece.what === 'block' && piece.kind === 'battle' && zoneBattlesOf(pass).has(piece.key)) {
+      html = ''; // a zone try's battle: its zone card is its card (0.1.1 zone flow)
+    } else if (piece.what === 'block' && piece.kind === 'battle') {
       let view = cardView(pass, piece.key, piece.body);
       if (await facesWaited()) view = cardView(pass, piece.key, piece.body); // a recoloured face just made (colorFace)
       const card = renderBattleCard(view, view.lang).trim();
@@ -450,6 +542,8 @@ async function onDisplay(text) {
       html = followedCard(pass, piece.key, blocks);
     } else if (piece.what === 'shop') {
       html = await shops.draw(pass, at, piece);
+    } else if (piece.what === 'zone') {
+      html = await zones.draw(pass, at);
     } else if (piece.what === 'story') html = piece.html;
     drew ||= !!html;
     out = out.slice(0, piece.start) + html + out.slice(piece.end);
@@ -478,7 +572,7 @@ const withSheet = (out, drew = true) => (sheetReady || !drew ? out : `${out.repl
 function chipOpponent(pass, info, lang) {
   if (!info.battle) return info.vs;
   const spec = blockSpec(pass, info.battle);
-  return spec ? battleTitle(spec, lang, { level: false }) : '';
+  return spec ? battleTitle(spec, lang, { level: false, raid: !!zoneBattlesOf(pass).get(info.battle)?.raid || (!!spec.raid && raidsOpenIn(pass.chat)) }) : '';
 }
 
 function battleBlock(where, key) {
@@ -506,7 +600,9 @@ async function diaryHtml(text, pass, at) {
     const own = acts.actsIn(text, pass?.table);
     const lang = currentLang(pass?.chat);
     const changes = hasBlocks(text) ? acts.changesIn(text, pass?.chat, await storyCtx(), lang) : null;
-    const counts = t => { const meta = pass?.table?.meta?.[t.key]; return !meta?.blockKey || pass.survey.battles.get(meta.blockKey)?.committed !== 'discarded'; };
+
+    const onZone = meta => { const z = pass && zoneBattlesOf(pass).get(meta.blockKey); return !!z && z.index === at && !z.raid; };
+    const counts = t => { const meta = pass?.table?.meta?.[t.key]; return !meta?.blockKey || (pass.survey.battles.get(meta.blockKey)?.committed !== 'discarded' && !onZone(meta)); };
     const results = findTags(text).filter(counts).flatMap(t => resultEvents(pass?.table?.meta?.[t.key], pass?.table?.snaps?.[t.key]));
 
     const rows = new Map([...(pass?.save?.record?.plans ?? []), ...(pass?.save?.attempt?.plans ?? [])].map(row => [row.act, row]));
@@ -576,7 +672,7 @@ const handsBack = chat => importTurn(chat).moved && !unreadableChat(chat) && !is
 
 async function land(found, inLine) {
   if (found.recheck) await recheck(found);
-  await risuai.setChatToIndex(found.charIndex, found.chatIndex, found.chat);
+  await hostWrite(() => risuai.setChatToIndex(found.charIndex, found.chatIndex, found.chat));
   observe(idOf(found.target), found.chat, { ours: true });
   varsAt = inLine;
   lastPass = Promise.resolve(makePass(found.charIndex, found.chatIndex, found.chat, found.character, ++readSeq));
@@ -590,14 +686,14 @@ const targetQueues = new Map();
 
 const urgentQueued = new Map();
 
-function whenQuiet(target, work, { onWait, defer = false } = {}) {
+function whenQuiet(target, work, { onWait, defer = false, sending = false } = {}) {
   const key = target ? idOf(target) : null;
   let waiting = false;
   const wait = {
     start() { if (!waiting) { waiting = true; onWait?.(true); } },
     end() { if (waiting) { waiting = false; onWait?.(false); } },
   };
-  if (target && quietIn(key)) wait.start();
+  if (target && quietIn(key, { sending })) wait.start();
   if (!defer) urgentQueued.set(key, (urgentQueued.get(key) ?? 0) + 1);
   const urgentDone = () => {
     if (defer) return;
@@ -605,21 +701,21 @@ function whenQuiet(target, work, { onWait, defer = false } = {}) {
     if (left > 0) urgentQueued.set(key, left); else urgentQueued.delete(key);
   };
   const hold = defer ? { since: Date.now(), key } : null;
-  const run = (targetQueues.get(key) ?? Promise.resolve()).then(() => headWrite(target, work, wait, hold)).finally(() => { urgentDone(); wait.end(); });
+  const run = (targetQueues.get(key) ?? Promise.resolve()).then(() => headWrite(target, work, wait, hold, sending)).finally(() => { urgentDone(); wait.end(); });
   const tail = run.catch(() => {});
   targetQueues.set(key, tail);
   tail.then(() => { if (targetQueues.get(key) === tail) targetQueues.delete(key); });
   return run;
 }
 
-async function headWrite(target, work, wait, hold = null) {
+async function headWrite(target, work, wait, hold = null, sending = false) {
   const find = target ? () => locate(target) : () => readPass();
   let drawing = 0, stale = 0;
   for (;;) {
-    if (!target || quietIn(idOf(target))) await untilQuiet(find, wait.start);
+    if (!target || quietIn(idOf(target), { sending })) await untilQuiet(find, wait.start, sending);
     const outcome = await inLine(async () => {
       const found = await find();
-      if (found && quietIn(idOf(found.target))) return AGAIN;
+      if (found && quietIn(idOf(found.target), { sending })) return AGAIN;
       drawing = hold && found && !urgentQueued.has(hold.key) ? drawHold(idOf(found.target), found.chat, hold.since) : 0;
       if (drawing) return DRAWING;
       if (target && found) Object.assign(found, { base: chatPrint(found.chat), recheck: stale < RECHECKS });
@@ -653,10 +749,10 @@ async function recheck(found) {
   throw STALE;
 }
 
-async function untilQuiet(find, waiting) {
+async function untilQuiet(find, waiting, sending = false) {
   for (;;) {
     const found = await find();
-    const wait = found ? quietIn(idOf(found.target)) : 0;
+    const wait = found ? quietIn(idOf(found.target), { sending }) : 0;
     if (!wait) return;
     waiting?.();
     await sleep(wait);
@@ -669,7 +765,12 @@ const compatStatus = new Map(); // chaId -> one line shown in the settings windo
 const compatBots = new Set();
 const compatSeen = new Set();
 
-const compatLine = work => whenQuiet(null, work).catch(error => console.warn('[poke-battle] 호환 봇 항목을 맞추지 못함', error));
+const botJudgement = chaId => (chaId && compatSeen.has(chaId) ? !compatBots.has(chaId) : null);
+useBotJudgement(chat => botJudgement(botOfChat(chat)));
+
+const strengthBots = new Set();
+
+const compatLine = (work, { sending = false } = {}) => whenQuiet(null, work, { sending }).catch(error => console.warn('[poke-battle] 호환 봇 항목을 맞추지 못함', error));
 
 async function compatAt(charIndex, chaId, on) {
   const character = await risuai.getCharacterFromIndex(charIndex).catch(() => null);
@@ -683,12 +784,15 @@ async function compatAt(charIndex, chaId, on) {
     return true;
   }
   if (!compatBots.has(chaId)) { compatBots.add(chaId); changed(); }
+  const masked = !!COMPAT_STRENGTH && on && result.found.includes(COMPAT_STRENGTH.name);
+  if (masked !== strengthBots.has(chaId)) { if (masked) strengthBots.add(chaId); else strengthBots.delete(chaId); changed(); }
   if (result.changed) {
     try {
       if (typeof risuai.setCharacterToIndex !== 'function') throw new Error('setCharacterToIndex missing');
-      await risuai.setCharacterToIndex(charIndex, { ...character, globalLore: result.lore });
+      await hostWrite(() => risuai.setCharacterToIndex(charIndex, { ...character, globalLore: result.lore }));
     } catch (error) {
       console.warn('[poke-battle] 봇 카드 로어북을 고치지 못함', error);
+      if (strengthBots.delete(chaId)) changed(); // not written: the bot's own part is still in
       compatStatus.set(chaId, failureText(WHAT.compat, typeof risuai.setCharacterToIndex === 'function' ? error : 'writeBlocked', await openLang()));
       return false;
     }
@@ -702,10 +806,10 @@ async function compatAt(charIndex, chaId, on) {
   return true;
 }
 
-const syncCompat = (target, on) => compatLine(async () => {
+const syncCompat = (target, on, line) => compatLine(async () => {
   const found = await locate(target);
   return !!found && compatAt(found.charIndex, target.chaId, on);
-});
+}, line);
 
 const reconcileBot = (name, on) => compatLine(async () => {
   const key = botKey(name);
@@ -717,18 +821,18 @@ const reconcileBot = (name, on) => compatLine(async () => {
   }
 });
 
-function reconcileCompat(pass) {
+function reconcileCompat(pass, line) {
   if (!pass?.target?.chaId) return Promise.resolve();
   const key = `${pass.id}:${isOn(pass)}`;
   compatRunning = key;
-  return syncCompat(pass.target, isOn(pass))
+  return syncCompat(pass.target, isOn(pass), line)
     .then(ok => { if (ok) compatDone = key; })
     .finally(() => { if (compatRunning === key) compatRunning = null; });
 }
 
 function compatForInput(pass) {
   const { found, changed } = applyCompat(pass?.lore, isOn(pass));
-  return found.length && changed ? reconcileCompat(pass) : Promise.resolve();
+  return found.length && changed ? reconcileCompat(pass, { sending: true }) : Promise.resolve(); // in the input handler: before the reply wait
 }
 
 function checkCompat(pass) {
@@ -887,9 +991,41 @@ async function drawNotice(press, pass) {
   else if (view) await setTail(press, view);
 }
 
+let pictures = null;
+
+let uiSound = () => {};
 const shops = createShopCards({ sim, doc: () => doc, lang: chat => currentLang(chat), compat: pass => compatBots.has(pass.target?.chaId), actionPass,
-  foeGimmicks: () => settings.foeGimmicks, settings: () => settings,
-  queue: (action, target) => queueAction(action, target), bindButtons });
+  foeGimmicks: () => settings.foeGimmicks, settings: () => settings, pictures: () => pictures,
+  queue: (action, target) => queueAction(action, target), bindButtons, sound: name => uiSound(name) });
+
+let outsideScreens = null;
+export function useScreens(screens) { outsideScreens = screens; }
+const zones = createZoneCards({ sim, doc: () => doc, lang: chat => currentLang(chat), actionPass, pictures: () => pictures, bindButtons, sound: name => uiSound(name),
+  settings: () => settings,
+  explore: (target, key, options) => zoneTry(target, key, options),
+  openBattle: (key, target) => openHere(key, target),
+
+  battle: (target, key, action) => zoneBattle(target, key, action), battleNow: (pass, key) => zoneBattleNow(pass, key),
+  redo: (target, key, cancels) => zoneRedo(target, key, cancels), tell: (target, key, n, on) => zoneTellRow(target, key, n, on),
+  pick: (target, key) => zonePickUp(target, key), iron: () => !!settings.iron,
+
+  virtual: pass => virtualPass(pass), replying: pass => replyingIn(pass),
+
+  battleKey: pass => battleIn(pass).key ?? shownIn(pass.id)?.key ?? null,
+
+  raids: pass => raidsOpenIn(pass?.chat), challenge: (target, key) => zoneDenChallenge(target, key), wish: (target, key) => zoneDenWish(target, key) });
+
+let picturesSoon = null;
+
+function picturesCame() {
+  picturesSoon ??= setTimeout(async () => {
+    picturesSoon = null;
+    try {
+      const pass = await sharedPass();
+      if (pass && isOn(pass)) { await shops.refresh(pass); await zones.refresh(pass); }
+    } catch (error) { console.warn('[poke-battle] 상점·구역 카드 그림을 다시 그리지 못함', error); }
+  }, DOM_QUIET_MS);
+}
 
 const forgeName = (id, key) => `${id}:${key}`;
 const forging = new Set();
@@ -949,7 +1085,7 @@ async function askForge(press, pass) {
   if (forging.has(name)) return;
   const lang = currentLang(pass.chat);
   try {
-    const asked = forgeRequest({ chat: pass.chat, key: press.key, quiet: !quietIn(pass.id), state: await pass.state(), sim, naming: naming(lang) });
+    const asked = forgeRequest({ chat: pass.chat, key: press.key, quiet: !quietIn(pass.id), state: await pass.state(), sim, naming: naming(lang), abilities: abilitiesNow(pass.chat) });
     if (asked.why) throw failed(asked.why);
     if (forgeAsking.has(name)) forgeAsking.delete(name); else forgeAsking.set(name, pass.text);
     await refreshForge(pass);
@@ -963,14 +1099,16 @@ async function forgeBattle(press, pass, kind) {
   const lang = currentLang(pass.chat);
   try {
     if (pass.unreadable) throw failed('unreadable'); // before the paid call: nothing could be written
-    const asked = forgeRequest({ chat: pass.chat, key: press.key, quiet: !quietIn(pass.id), state: await pass.state(), sim, naming: naming(lang), kind });
+    const quiet = !quietIn(pass.id), state = await pass.state(), rule = loreRuleNow(pass.chat); // rule: the lore entries' rule
+    const asked = forgeRequest({ chat: pass.chat, key: press.key, quiet, state, sim, naming: naming(lang), abilities: abilitiesNow(pass.chat), kind, gen: rule.gen,
+      rows: rule.rows === true, strength: strengthNow(chatValuesOf(pass.chat), pass) });
     if (asked.why) throw failed(asked.why);
     await refreshForge(pass);
     const made = await runForge(askAux, asked.messages, asked.basis.reading);
     if (made.why) throw Object.assign(failed(made.why), { cause: made.error });
     const ctx = await storyCtx();
 
-    const wrote = await writeChat(pass.target, chat => appendBattle(chat, asked, made.block, { state: acts.pendingState(chat, ctx).state, sim, naming: naming(lang) }),
+    const wrote = await writeChat(pass.target, chat => appendBattle(chat, asked, made.block, { state: acts.pendingState(chat, ctx).state, sim, naming: naming(lang), abilities: abilitiesNow(chat) }),
       { vars: true, missing: true });
     if (wrote === HELD) throw failed('writeBlocked');
     if (wrote !== true) throw failed('sceneMoved');
@@ -993,11 +1131,12 @@ async function onButton(press) {
   const { key, action } = press;
   if (!key) return undefined;
   if (SHOP_ACTIONS.has(action)) return shops.press(press);
+  if (ZONE_ACTIONS.has(action)) return zones.press(press);
   notices.delete(key);
   switch (action) {
   case 'open': return startBattle(press);
   case 'retry': case 'retryok': {
-    if (settings.iron) throw failed('ironMode');
+    if (chatValuesOf((await actionPass())?.chat).iron) throw failed('ironMode');
 
     const pass = action === 'retry' ? await actionPass() : null;
     if (pass && storyAfterResult(pass, key)) {
@@ -1073,7 +1212,7 @@ async function restoreCard(press, pass) {
 
 async function discardCard(press, pass) {
   const target = pressedTarget(pass, press);
-  if (settings.iron && battleIn(pass).key === press.key) return forfeitCard(press, pass);
+  if (chatValuesOf(pass?.chat).iron && battleIn(pass).key === press.key) return forfeitCard(press, pass);
   await writeChat(target, async (chat, found) => {
     const id = idOf(found.target);
     if (!mayUndo({ id, chat }, target.key)) throw failed('storyOn');
@@ -1102,9 +1241,9 @@ async function forfeitCard(press, pass) {
 async function startBattle(press, { mode = 'new', retryOf = 'record', owner = {}, leave = false } = {}) {
   if (opening) return false; // pressed again while opening (quick double press) - only one opens
   opening = true;
-  let app, origin, markOpen;
+  let app, origin, markOpen, markChange;
   try {
-    ({ app, origin, markOpen } = await prepareBattle(press, mode, retryOf, owner, leave));
+    ({ app, origin, markOpen, markChange } = await prepareBattle(press, mode, retryOf, owner, leave));
   } finally { opening = false; }
   if (!app) return false;
 
@@ -1113,7 +1252,11 @@ async function startBattle(press, { mode = 'new', retryOf = 'record', owner = {}
   await app.covered;
   if (origin.phase !== 'starting') return true;
 
-  try {
+  if (press.virtual) {
+
+    const release = hold(idOf(origin), { apply: chat => { if (surveyBattles(chat, readTable(chat)).battles.get(origin.key)?.phase === 'open') return false; markChange(chat); return true; } });
+    origin.marking = markOpen().catch(error => console.warn('[poke-battle] 기다리는 동안 시작한 배틀의 열림 표식을 쓰지 못함', error)).finally(release);
+  } else try {
     origin.marking = markOpen();
     await origin.marking;
   } catch (error) {
@@ -1171,12 +1314,12 @@ function newBattleCheck(chat, key, ctx) {
 }
 
 async function prepareBattle(press, mode, retryOf, owner, leave = false) {
-  let pass = await actionPass();
+  let pass = press.virtual ?? await actionPass();
   if (!pass) return {};
 
   let key = press.key = currentKey(pass.chat, press.key) ?? press.key;
 
-  if (rekeyDue(pass)) {
+  if (!press.virtual && rekeyDue(pass)) {
     await writeChat(pass.target, chat => { const moved = moveRecords(chat); if (moved) restoreResult(chat); return moved; }, { vars: true, missing: true });
     pass = await actionPass();
     if (!pass) return {};
@@ -1190,7 +1333,7 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
 
   const off = () => pass.survey.off || now.card(key) === 'off';
 
-  if (leave && mode === 'new' && !settings.iron && now.phase === 'parked' && now.key !== key && !shownIn(pass.id)) {
+  if (leave && !press.virtual && mode === 'new' && !chatValuesOf(pass.chat).iron && now.phase === 'parked' && now.key !== key && !shownIn(pass.id) && !zoneBattlesOf(pass).has(now.key)) {
     const parked = now.key;
     if (off()) {
       await refreshCard(press).catch(() => {});
@@ -1202,7 +1345,7 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
       setOpenedAt(chat, parked, false);
       leaveAttempt(chat, parked);
     };
-    const left = structuredClone(pass.chat);
+    const left = copyChat(pass.chat);
     stop(left);
     newBattleCheck(left, key, await storyCtx());
     dropGuards(pass.id);
@@ -1222,7 +1365,7 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
     await refreshCard(press).catch(() => {});
     return {};
   }
-  const { at, reading, battle, errors } = blockToOpen(pass, key);
+  const { at, reading, block: opened, battle, errors } = blockToOpen(pass, key);
   const ctx = await storyCtx();
   const save = pass.save;
 
@@ -1238,7 +1381,7 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
     if (chain?.entries.length) commands = (await planner()).commandQueue(chain.entries);
   }
   else if (mode === 'retry') {
-    from = retryAttempt(structuredClone(pass.chat), key, retryOf, { restart });
+    from = retryAttempt(copyChat(pass.chat), key, retryOf, { restart });
 
     if (from) from = rerollSnapshot(from, freshSeed());
     else start = first;
@@ -1246,8 +1389,11 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
   const persona = await personaLook();
 
   let base = null;
-  const retryBase = () => (base ??= encounterBase(structuredClone(pass.chat), key, ctx, pass.table).state);
+  const retryBase = () => (base ??= encounterBase(copyChat(pass.chat), key, ctx, pass.table).state);
   let spec, startBalls = mode === 'resume' ? save.attempt.balls ?? undefined : undefined;
+  const den = zoneLedger(pass.chat, acts.zoneActions(pass.chat)).raids.get(key)?.record ?? null;
+
+  const blockRaid = den || !battle?.raid ? null : blockDen(battle, key, { dex: sim.Dex, dlc: denZone(zonePlace(pass.chat, at).place?.id)?.dlc ?? null });
   if (!from) {
 
     const { state } = mode === 'retry' ? { state: retryBase() } : acts.pendingState(pass.chat, ctx);
@@ -1256,15 +1402,25 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
     const playerName = persona.name;
 
     const rule = battleRuleNow(pass.chat, settings);
-    spec = start ? restartSpec(start, freshSeed()) : toEngineSpec(state, battle, { ...chatNowCtx(pass.chat, ctx), playerName, lang: currentLang(pass.chat), battleRegion: reading.battleRegion,
-      wildHiddenAbility: reading.wildHiddenAbility },
-      { seed: freshSeed(), formatid: rule.format, expShare: settings.expShare, eraGimmicks: settings.eraGimmicks, expRate: settings.expRate, effectItems: settings.effectItems, foeGimmicks: settings.foeGimmicks, picture: pictureOptions(key, pass.chat), player: playerOptions(persona.look),
-        status: statusIn(pass.chat.message[at]),
-        earlierRegion: reading.battleRegion ? earlierRegion(pass.chat, at) : null, blockFirst: knownOtherBot(pass) });
+    const own = chatValuesOf(pass.chat);
+    const fought = blockRaid ? raidBlockBattle(battle, blockRaid, { dex: sim.Dex, learnset: id => levelUpMoves(ctx, id) }) : battle;
+
+    const then = foldCtxAt(pass.chat, ctx)(at), mine = rowsApart(rule.value, then) ? own.myGimmicks : null;
+    spec = start ? restartSpec(start, freshSeed()) : toEngineSpec(state, fought, { ...chatNowCtx(pass.chat, ctx), ...ruleValues(then), playerName, lang: currentLang(pass.chat) },
+      { seed: freshSeed(), formatid: rule.format, expShare: own.expShare, eraGimmicks: own.eraGimmicks, expRate: own.expRate, effectItems: own.effectItems, foeGimmicks: own.foeGimmicks,
+        myGimmicks: mine, picture: pictureOptions(key, pass.chat), player: playerOptions(persona.look),
+        status: sceneIn(pass.chat, at, blockScene('battle', opened.body, reading)),
+        safariZone: safariZoneAt(pass.chat, at, blockScene('battle', opened.body, reading)), // the same scene: a wild battle there lists Safari Balls only in the Bag
+        earlierRegion: reading.battleRegion ? sceneRegionBefore(pass.chat, at) : null, blockFirst: otherBotChat(pass.chat) });
+
+    const raidDen = den ?? (start ? null : blockRaid); // a restart's spec is the raid already
+    const raidOptions = () => ({ myRows: spec.myGimmicks ? own.myGimmicks : null, rule: rowRuleOf(chatNowCtx(pass.chat, ctx)) });
+
+    if (raidDen && spec) spec = den ? raidSpec(spec, den, raidOptions()) : blockRaidSpec(spec, raidDen, raidOptions()) ?? spec;
     startBalls = { mine: fighters.map(ballOf), ...blockBalls(battle) };
   }
 
-  const { difficulty } = settings;
+  const { difficulty } = chatValuesOf(pass.chat);
   if (spec) spec = { ...spec, difficulty };
   if (from?.spec) from = { ...from, spec: { ...from.spec, difficulty } };
 
@@ -1276,10 +1432,12 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
   const { myPicture } = persona.look;
   const me = entryMe(myPicture, myPicture === 'image' ? await loadPicture(risuai.pluginStorage, persona.name) : null);
 
-  const origin = { ...pass.target, index: at, key, battle, startBalls, phase: 'starting', stage: spec ?? from.spec, lang: currentLang(pass.chat) };
+  const stage = spec ?? from.spec, raidOf = den ?? (stage?.raid ? blockRaid : null);
+  const origin = { ...pass.target, index: at, key, battle, startBalls, phase: 'starting', stage, lang: currentLang(pass.chat), iron: chatValuesOf(pass.chat).iron,
+    ...(raidOf ? { den: raidOf } : {}) };
   if (active) await parkActive();
 
-  const markOpen = () => writeChat(origin, chat => {
+  const markChange = chat => {
     if (findBlockMessage(chat, key) < 0) throw failed('blockGone');
 
     if (mode === 'retry' && retryOf === 'record' && !mayUndo({ id: idOf(origin), chat }, key)) throw failed('storyOn');
@@ -1290,9 +1448,10 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
 
     if (mode !== 'resume') setOpenedAt(chat, key, true);
     setFollow(chat, key);
-  }, { vars: true, missing: true });
+  };
+  const markOpen = () => writeChat(origin, markChange, { vars: true, missing: true });
   const app = await openBattleWindow({
-    fetchBytes: createFetchBytes(risuai), iron: settings.iron,
+    fetchBytes: createFetchBytes(risuai), iron: origin.iron,
     lang: origin.lang, // battle sentences (and so the log send format) in this language
     onSpeed: speed => keepSettings({ ...settings, speed }), // a speed changed during the battle is kept for the next one
     me,
@@ -1312,14 +1471,32 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
       onSend: options => (origin.phase === 'saved' ? sendCommitted(origin, options) : sendLive(origin, options)),
       onRetry: () => retryFromEnd(origin, press),
       onForfeit: progress => saveForfeit(origin, progress),
+      ...(origin.den ? { raidCatch: raidCatchFor(origin) } : {}),
       nextStage: ended => nextStage(origin, ended),
       onStage: next => { origin.stage = next; } },
   });
-  return { app, origin, markOpen };
+  return { app, origin, markOpen, markChange };
+}
+
+function raidCatchFor(origin) {
+  return {
+    async balls() {
+      const pass = await actionPass();
+      if (!pass) return [];
+      const { state } = acts.pendingState(pass.chat, await storyCtx());
+      const names = namesFor(origin.lang, sim);
+      return denBalls(state.bag, isBall).map(([id, n]) => ({ id, n, name: names.item(id) }));
+    },
+    pick(result, ball) {
+      const boss = sim.Dex.species.get(result?.raid?.catch?.species ?? '');
+      const rewards = denRewards(origin.den, { seed: `${origin.key}|${result?.turn ?? 0}`, dex: sim.Dex, bossTypes: boss.exists ? boss.types : [] });
+      return raidCatch(result, ball, rewards);
+    },
+  };
 }
 
 async function retryFromEnd(origin, press) {
-  if (settings.iron) return;
+  if (origin.iron) return;
   dropGuards(idOf(origin));
   const app = active?.origin === origin ? active.app : null;
   origin.phase = 'handoff';
@@ -1343,7 +1520,16 @@ async function nextStage(origin, { result, spec }) {
   const found = await locate(origin);
   if (!found) throw failed('blockGone');
   const ctx = await storyCtx();
-  return nextStageSpec(spec, result, encounterBase(structuredClone(found.chat), origin.key, ctx).state, ctx, { seed: freshSeed() });
+  const chat = copyChat(found.chat);
+  return nextStageSpec(spec, result, inBattleEra(chat, ctx, spec)(encounterBase(chat, origin.key, ctx).state), ctx, { seed: freshSeed() });
+}
+
+function inBattleEra(chat, ctx, spec) {
+  const gen = Number.isInteger(spec?.formGen) ? spec.formGen : spec?.formatid ? formatGenOf(spec.formatid) : null;
+  const known = !!spec && Object.hasOwn(spec, 'abilityEra');
+  if (known && spec.abilityEra === null) return state => (state?.abilityEra === undefined ? state : (({ abilityEra: _, ...rest }) => rest)(state));
+  const moved = gen && (known || gen !== (chatNowCtx(chat, ctx).formGen ?? DEFAULT_GEN));
+  return state => (moved && state ? crossEra(ctx?.sim, state, { ...ctx, formGen: gen, autoGuess: false }) : state);
 }
 
 async function finish(origin) {
@@ -1415,6 +1601,8 @@ async function dropActive() {
 }
 
 function shownStale(pass) {
+
+  if (held.get(pass.id)?.length) return null;
   const shown = shownIn(pass.id);
   if (!shown || (shown.step !== 'running' && shown.step !== 'folded') || battleIn(pass).key === shown.key) return null;
   return pass.survey.battles.get(shown.key)?.phase === 'story' ? 'story' : 'gone';
@@ -1444,6 +1632,14 @@ async function writeResult(origin, { outcome, result, apply }) {
   if (origin.phase === 'saved') return true; // already committed - answered without waiting for the line
   const ctx = await storyCtx();
   let ended = false, kept = null;
+
+  const id = idOf(origin);
+
+  const release = quietIn(id) ? hold(id, { apply: chat => {
+    const info = surveyBattles(chat, readTable(chat)).battles.get(origin.key);
+    if (info?.result || info?.phase !== 'open') return false;
+    return !!resultChange(chat, origin, { outcome, result, apply }, ctx);
+  } }) : null;
   const wrote = await writeChat(origin, chat => {
     if (origin.phase === 'saved') return false;
     if (findBlockMessage(chat, origin.key) < 0) throw failed('blockGone');
@@ -1453,7 +1649,7 @@ async function writeResult(origin, { outcome, result, apply }) {
 
     kept = drawingJobs(chat) ? { save, mark: resultMark(chat, tag) } : null;
     return true;
-  }, { vars: true, missing: true, result: true });
+  }, { vars: true, missing: true, result: true }).finally(() => release?.());
   if (wrote) {
     origin.phase = 'saved';
     if (kept) guards.set(idOf(origin), { origin, args: { outcome, result, apply }, ...kept, seen: Date.now() });
@@ -1465,11 +1661,22 @@ function resultChange(chat, origin, { outcome, result, apply }, ctx) {
   const blockAt = findBlockMessage(chat, origin.key);
   if (surveyBattles(chat, readTable(chat)).battles.get(origin.key)?.phase === 'story') return null;
 
-  const { state: before, table, added } = encounterBase(chat, origin.key, ctx);
+  const time = Date.now();
+  const pending = encounterBase(chat, origin.key, ctx);
+  const { table, added } = pending, inBattle = inBattleEra(chat, ctx, origin.stage);
+
+  const format = origin.stage?.formatid ?? DEFAULT_FORMAT, numbers = formatNumbers(format), shown = inBattle(pending.state);
+  if (!numbers) {
+    console.warn('[poke-battle] 배틀 형식의 수치 규칙을 찾지 못함', format);
+    showToast(doc, failureNote(WHAT.format, failed('noFormat'), currentLang(chat))).catch(() => {}); // seen (B-5), the result still saved
+  }
+  const before = numbers ? inRule(ctx?.sim, shown, numbers) : shown, base = inBattle(pending.base ?? pending.state);
+
+  const imported = readImports(chat).imports.filter(imp => inForce(imp) && importPlace(chat.message ?? [], imp) >= blockAt).map(imp => imp.id);
 
   const battles = [...battlesBefore(origin.stage), ...(apply ? [battleRecord(origin.stage, apply, outcome)] : [])];
 
-  const after = applyBattles(before, battles, { ...ctx, status: latestStatus(chat, blockAt) }, { battle: origin.battle });
+  const after = applyBattles(before, battles, { ...ranCtx(chat, ctx, origin.stage), status: latestScene(chat, blockAt) }, { battle: origin.battle });
   const tag = hashKey(`${origin.key}:${Date.now()}`);
 
   const caughtMon = result.captured ? [...after.party, ...after.box].find(m => ![...before.party, ...before.box].some(b => b.uid === m.uid)) : null;
@@ -1480,15 +1687,25 @@ function resultChange(chat, origin, { outcome, result, apply }, ctx) {
   const stages = backToBack(origin.stage) ? [...battlesBefore(origin.stage).map(b => outcomeOf(b.result)), outcome] : null;
 
   const prize = prizeItem([...battlesBefore(origin.stage).map(b => b.result), result]);
-  const line = resultLine({ outcome, battle: origin.battle, kind: battleKind(apply), caught, evolutions, stages, prize, ...naming(battleLang(origin, chat)) });
+  const raid = origin.stage?.raid ? { stars: origin.stage.raid.stars, gigantamax: !!origin.battle.team?.[0]?.gigantamax } : null;
+
+  const wallet = battleWallet(chat, blockAt, { battle: { ...origin.battle, raid: !!raid }, outcome, stages, results: [...battlesBefore(origin.stage).map(b => b.result), result],
+    state: after, settings });
+  if (wallet?.delta) after.money = Math.max(0, after.money + wallet.delta);
+  const line = resultLine({ outcome, battle: origin.battle, kind: battleKind(apply), caught, evolutions, stages, prize, raid, money: wallet?.field ?? null, ...naming(battleLang(origin, chat)) });
 
   const anchor = blockAnchorIn(chat, origin.key, rulesAt(chat));
   const place = resultPlace(chat, placeResult(chat, { blockKey: origin.key, line, tag }));
   table.snaps[tag] = withItemTags(after);
 
   table.meta = { ...table.meta, [tag]: { blockKey: origin.key, ...anchor, outcome, turns: result.turn ?? 0,
-    faceSpecies: result.captured?.species ?? origin.battle.team?.[0]?.species, title: battleTitle(origin.battle, battleLang(origin, chat), { level: false }),
-    wild: !!origin.battle.wild, caught, evolved: evolutions,
+    faceSpecies: result.captured?.species ?? origin.battle.team?.[0]?.species, title: battleTitle(origin.battle, battleLang(origin, chat), { level: false, raid: !!raid }),
+    wild: !!origin.battle.wild, caught, evolved: evolutions, ...(wallet?.delta ? { money: wallet.delta } : {}),
+
+    time, abilities: abilityRecord(base), formGen: Number.isInteger(origin.stage?.formGen) ? origin.stage.formGen : null,
+    ...(origin.stage?.battleRule != null ? { battleRule: origin.stage.battleRule } : {}),
+    ...(imported.length ? { imports: imported } : {}),
+    ...(raid ? { raid: { stars: raid.stars, rewards: result.raidRewards ?? [] } } : {}),
     ...(added.length ? { held: added.map(action => action.id) } : {}) } };
   writeTable(chat, table);
 
@@ -1496,6 +1713,7 @@ function resultChange(chat, origin, { outcome, result, apply }, ctx) {
     result: { turn: result.turn ?? 0, outcome: result.outcome ?? null, winner: result.winner ?? null, captured: result.captured ?? null,
       forfeited: !!result.forfeited, playerName: result.sides?.[0]?.name ?? null, log: result.log ?? [], screen: result.screen ?? [],
       ...(result.screenHp?.length ? { screenHp: result.screenHp } : {}),
+      ...(result.illusions?.length ? { illusions: result.illusions } : {}),
       evolutions,
       own: ownStarts(origin.stage),
       ...(stageOf(origin.stage) > 1 ? { stage: stageOf(origin.stage) } : {}) } });
@@ -1511,12 +1729,23 @@ async function saveForfeit(origin, progress) {
   const now = progress?.result;
   const apply = Array.isArray(now?.sides) ? now : null;
   const screen = active?.origin === origin ? active.app.screen() : null;
-  await writeResult(origin, { outcome: 'lose', result: { turn: progress?.turn ?? 0, log: progress?.log ?? [], sides: now?.sides, screen: screen?.lines ?? [], screenHp: screen?.hp ?? [] }, apply });
+  await writeResult(origin, { outcome: 'lose', result: { turn: progress?.turn ?? 0, log: progress?.log ?? [], sides: now?.sides, screen: screen?.lines ?? [], screenHp: screen?.hp ?? [],
+    ...(now?.illusions ? { illusions: now.illusions } : {}) }, apply });
 }
 
-const loreRuleNow = chat => { const rule = battleRuleNow(chat, settings); return loreRuleOf(rule.value, rule.gen); };
+const loreRuleNow = (chat, x = null) => {
+  const rule = battleRuleNow(chat, settings), now = chatNowCtx(chat, settings), values = chatValuesOf(chat);
 
-const ruleSpecNow = chat => { const rule = battleRuleNow(chat, settings); return { formatid: rule.format, ...(rule.gen ? { formGen: rule.gen } : {}) }; };
+  return { ...loreRuleOf(rule.value, rule.gen, now.myGimmicks ?? null), lang: currentLang(chat), tools: values.effectItems, ...strengthNow(values, x), game: inGame(chat),
+    ...(now.badgeField011 && ranksForBot(chat) ? { ranks: true } : {}) };
+};
+
+const strengthNow = (values, x) => ({ level: values.level ?? 'base', difficulty: values.difficulty ?? 'normal', masked: strengthBots.has(x?.target?.chaId) });
+
+const ruleSpecNow = (chat, region) => {
+  const rule = battleRuleNow(chat, settings), mine = chatGimmicks({ ...chatNowCtx(chat, settings), status: latestScene(chat) }, region);
+  return { formatid: rule.format, ...(rule.gen ? { formGen: rule.gen } : {}), ...(mine ? { myGimmicks: mine } : {}) };
+};
 
 function battleForVars(where) {
   const { chat } = where;
@@ -1546,11 +1775,13 @@ function battleForVars(where) {
     engineSpec = at?.spec ?? (active?.key === key ? active.origin.stage : null);
   }
 
-  const tools = engineSpec ? toolsIn(engineSpec) : settings.effectItems;
+  const tools = engineSpec ? toolsIn(engineSpec) : chatValuesOf(chat).effectItems;
 
   const gimmicks = result ? battleGimmicks(engineSpec ?? ruleSpecNow(chat)) : null;
+
+  const raid = !pending && engineSpec?.raid ? { stars: engineSpec.raid.stars, gigantamax: !!battle.team?.[0]?.gigantamax } : null;
   return { spec: battle, turn: result?.turn ?? turn, pending, ...(stage > 1 ? { stage } : {}), ...(result ? { now: result } : {}), ...(commandsOn(settings) ? { commands: true } : {}),
-    ...(tools ? {} : { tools: false }), ...(gimmicks ? { gimmicks } : {}) };
+    ...(tools ? {} : { tools: false }), ...(gimmicks ? { gimmicks } : {}), ...(raid ? { raid } : {}) };
 }
 
 const statusMemo = new Map();
@@ -1568,15 +1799,70 @@ function statusAt(snapshot) {
 
 const naming = lang => ({ lang, en: dexName });
 
-const bagTools = battle => (battle ? battle.tools !== false : settings.effectItems === true);
-const varsOf = (state, where) => { const battle = battleForVars(where); return varTexts(state, { sim, battle, ...naming(currentLang(where.chat)), effectItems: bagTools(battle) }); };
+const varsCtxOf = new WeakMap();
+function varsNowCtx(chat) {
+  const sig = `${chat?.message?.length ?? 0}|${String(chat?.message?.at(-1)?.data ?? '').length}|${JSON.stringify(chat?.scriptstate ?? null)}`;
+  const kept = chat && varsCtxOf.get(chat);
+  if (kept?.sig === sig && kept.settings === settings) return kept.now;
+  const now = chatNowCtx(chat, settings);
+  if (chat) varsCtxOf.set(chat, { sig, settings, now });
+  return now;
+}
+
+const abilitiesNow = chat => abilityEraOf(varsNowCtx(chat)) !== false;
+
+const bagTools = (battle, chat) => (battle ? battle.tools !== false : chatValuesOf(chat).effectItems);
+
+const regionGameNow = (chat, region, now = varsNowCtx(chat)) => shopGameAt(chat, (chat?.message ?? []).length, region, now.formGen ?? null, now.battleRule) ?? null;
+
+const badgeGamesNow = (chat, now = varsNowCtx(chat)) => Object.fromEntries([...new Set(BADGE_REGIONS.filter(set => set.game).map(set => set.of))]
+  .map(region => [region, regionGameNow(chat, region, now)]));
+
+const ranksForBot = chat => !otherBotChat(chat) && BADGE_REGIONS.some(set => set.game && badgeGamesNow(chat)[set.of] === set.game);
+
+function badgesFor(chat) {
+  if (!rulesAt(chat)((chat?.message ?? []).length).badgeField011) return null;
+  const ours = otherBotChat(chat);
+  if (!ours && !ranksForBot(chat)) return null;
+  const region = latestScene(chat)?.region ?? null;
+  return { region, game: region ? regionGameNow(chat, region) : null, ...(ours ? {} : { league: true }) };
+}
+
+function keyItemsFor(chat) {
+  if (!chat || battlesOff(chat)) return null;
+  const now = varsNowCtx(chat), here = chatGimmicks({ ...now, status: latestScene(chat) });
+  if (!here) return null;
+  const gimmicks = !here.includes('dynamax') && chatGimmicks(now, 'galar')?.includes('dynamax') ? [...here, 'dynamax'] : here;
+  return { gimmicks, champions: rowRuleOf(now) === 'champions' };
+}
+
+function denFor(state, where) {
+  try {
+    return denNow(where.chat, { state, actions: acts.zoneActions(where.chat, { survey: where.survey }), raids: raidsOpenIn(where.chat), dex: sim.Dex, ctx: ctxNow,
+      survey: where.survey ?? null });
+  } catch (error) {
+    console.warn('[poke-battle] den line skipped', error);
+    showToast(doc, failureNote(WHAT.den, error, currentLang(where.chat))).catch(() => {}); // seen (B-5), the vars still written
+    return null;
+  }
+}
+
+const bagMoneyFor = (state, chat) => (otherBotChat(chat) && ownMoneyShown(state) ? state.money : null);
+
+const raidGuideFor = (chat, den) => !den && !battlesOff(chat) && raidsOpenIn(chat);
+const varsOf = (state, where) => {
+  const battle = battleForVars(where), den = denFor(state, where);
+  return varTexts(state, { sim, battle, ...naming(currentLang(where.chat)), effectItems: bagTools(battle, where.chat), badges: badgesFor(where.chat),
+    keyItems: keyItemsFor(where.chat), den, raids: raidGuideFor(where.chat, den), abilities: abilitiesNow(where.chat), money: bagMoneyFor(state, where.chat) });
+};
 
 const rematchEntries = (state, where) => (battlesOff(where.chat) ? [] : trainerLore(state, naming(currentLang(where.chat))));
 
 const writeStoryVars = (into, state, where) => [writeVars(into, varsOf(state, where)), writeTrainerLore(into, rematchEntries(state, where))].some(Boolean);
 
 const varsKey = where => JSON.stringify([where.id, where.text ?? textKey(where.chat), stateVars().map(name => where.chat?.scriptstate?.[name] ?? null),
-  battleForVars(where), currentLang(where.chat), settings.effectItems === true, battlesOff(where.chat)]);
+  battleForVars(where), currentLang(where.chat), chatValuesOf(where.chat).effectItems, battlesOff(where.chat), otherBotChat(where.chat), badgesFor(where.chat),
+  keyItemsFor(where.chat), raidsOpenIn(where.chat), abilitiesNow(where.chat)]);
 
 async function setVars(where) {
   const { state, table, changed } = acts.pendingState(where.chat, await storyCtx());
@@ -1607,33 +1893,54 @@ async function freshVars(pass) {
 
 let freshMemo = null;
 
+async function fixVars(messages, pass) {
+  if (!mayHold(messages) || !isOn(pass) || pass.unreadable) return messages;
+  const stored = varsIn(pass.chat);
+  const key = varsKey(pass);
+  if (key === varsAt && holds(messages, stored)) return messages;
+  const fresh = freshMemo?.key === key ? freshMemo.fresh : await freshVars(pass);
+  freshMemo = { key, fresh };
+  const fixed = fixPrompt(messages, { stale: [...(varsSeen.get(pass.id) ?? []), stored], fresh });
+  if (fixed !== messages) watchSoon();
+  return fixed;
+}
+
+async function parsedCbs(text) {
+  if (!text) return text;
+  const got = await Promise.resolve().then(() => risuai.parseRisuChat(text)).catch(() => null);
+  return typeof got === 'string' ? acts.unescapedCbs(got) : withUserName([{ content: text }], null)[0].content;
+}
+
+const sendCtx = lang => storyCtx().catch(error => { showToast(doc, failureNote(WHAT.latest, error, lang)).catch(() => {}); return null; });
+
+async function withLatest(messages, pass) {
+  if (!isOn(pass) || acts.latestTarget(messages, pass.chat) < 0) return messages;
+  const ctx = await sendCtx(currentLang(pass.chat));
+  const { latest, line, log, top } = acts.latestPieces(pass.chat, pass.table, { names: dexName, lang: currentLang(pass.chat), commands: commandsOn(settings), ctx });
+  return acts.placeLatest(messages, { chat: pass.chat, latest, line: await parsedCbs(line), log: await parsedCbs(log), top: await parsedCbs(top) });
+}
+
 async function fixRequest(messages) {
-  try {
-    if (!mayHold(messages)) return messages;
-    const pass = await readPass();
-    if (!isOn(pass) || pass.unreadable) return messages;
-    const stored = varsIn(pass.chat);
-    const key = varsKey(pass);
-    if (key === varsAt && holds(messages, stored)) return messages;
-    const fresh = freshMemo?.key === key ? freshMemo.fresh : await freshVars(pass);
-    freshMemo = { key, fresh };
-    const fixed = fixPrompt(messages, { stale: [...(varsSeen.get(pass.id) ?? []), stored], fresh });
-    if (fixed !== messages) watchSoon();
-    return fixed;
-  } catch (error) {
-    console.warn('[poke-battle] 보내는 글의 파티·가방을 바로잡지 못함', error);
-    return messages;
-  }
+  if (!Array.isArray(messages)) return messages;
+  const pass = mayHold(messages) || messages.some(m => typeof m?.memo === 'string') || acts.heldIn(messages) ? await readPass() : null;
+  let out = messages;
+  try { out = await fixVars(out, pass); } catch (error) { console.warn('[poke-battle] 보내는 글의 파티·가방을 바로잡지 못함', error); }
+  try { out = await withLatest(out, pass); } catch (error) { console.warn('[poke-battle] 마지막 글에 붙일 것을 붙이지 못함', error); }
+  return acts.placeLatest(out); // whatever happened above, no marker goes out
 }
 
 const PROMPT_UP_MS = 400;
+
+let replacerReady = false;
 
 async function startReplacer() {
   if (typeof risuai.addRisuReplacer !== 'function') return;
   await askPermission('replacer', async () => {
     const tip = setTimeout(() => { openLang().then(lang => showToast(doc, { text: say(lang, 'notice.replacerAsk'), kind: 'info' })).catch(() => {}); }, PROMPT_UP_MS);
     try { await risuai.addRisuReplacer('beforeRequest', fixRequest); } finally { clearTimeout(tip); }
-    return risuai.requestPluginPermission('replacer');
+    const granted = await risuai.requestPluginPermission('replacer');
+    replacerReady = granted === true;
+    return granted;
   });
 }
 
@@ -1657,6 +1964,7 @@ function observe(id, chat, { ours = false } = {}) {
   observed.set(id, { texts: new Map(messages.map((m, i) => [messageId(m, i), m.data])), order: messages.map(m => m?.data), changedAt, streaming });
   if (observed.size > SEEN_CHATS) observed.delete(observed.keys().next().value);
   rememberVars(id, chat);
+  seeReplyWait(id, chat, { streaming, ours });
   if (replyWatch?.id === id) seeReplies(replyWatch, messages, { streaming, ours });
 }
 
@@ -1670,10 +1978,39 @@ function observeGrow(id) {
   if (seen) seen.grewAt = Date.now();
 }
 
-function quietIn(id) {
+function quietIn(id, { sending = false } = {}) {
   const seen = observed.get(id);
-  if (!seen || seen.streaming) return SETTLE_MS;
-  return Math.max(0, SETTLE_MS - (Date.now() - seen.changedAt));
+  const settle = !seen || seen.streaming ? SETTLE_MS : Math.max(0, SETTLE_MS - (Date.now() - seen.changedAt));
+  return sending ? settle : Math.max(settle, replyWaitIn(id));
+}
+
+export const replyWait = { settleMs: 3000, maxMs: 180_000 }; // tests shorten these
+
+const replyWaits = new Map();
+
+function armReplyWait(id, chat) {
+  const messages = chat?.message ?? [];
+  replyWaits.set(id, { known: new Set(messages.map((m, i) => messageId(m, i))), print: null, at: Date.now(), grew: false, reply: false, streaming: false });
+}
+
+function seeReplyWait(id, chat, { streaming, ours }) {
+  const wait = replyWaits.get(id);
+  if (!wait) return;
+  const messages = chat?.message ?? [];
+  const last = messages.length - 1, bottom = messages[last];
+  const fresh = !!bottom && !wait.known.has(messageId(bottom, last));
+  if (!fresh && wait.grew && !streaming) { replyWaits.delete(id); return; } // the sent message taken back (a failed request, say)
+  const print = `${messages.length}:${bottom ? messageId(bottom, last) : ''}:${String(bottom?.data ?? '')}`;
+  if (streaming || (!ours && print !== wait.print)) wait.at = Date.now();
+  Object.assign(wait, { print, grew: wait.grew || fresh, reply: fresh && bottom.role === 'char', streaming });
+}
+
+function replyWaitIn(id) {
+  const wait = replyWaits.get(id);
+  if (!wait) return 0;
+  const left = (wait.reply && !wait.streaming ? replyWait.settleMs : replyWait.maxMs) - (Date.now() - wait.at);
+  if (left <= 0) { replyWaits.delete(id); return 0; }
+  return Math.min(left, SETTLE_MS);
 }
 
 const DRAW_CAP_MS = 25_000;
@@ -1748,14 +2085,14 @@ function followMoves(pass) {
 async function pendingFixes(pass) {
   if (!isOn(pass)) return { lore: !loreInLine(pass.chat, false), handBack: handsBack(pass.chat) }; // a chat of a bot that is off: only bringing it to the off form
   if (pass.unreadable) return {};
-  const lore = !loreInLine(pass.chat, true, notCompatBot(pass), !battlesOff(pass.chat), loreRuleNow(pass.chat));
+  const lore = !loreInLine(pass.chat, true, botJudged(pass.chat), !battlesOff(pass.chat), loreRuleNow(pass.chat, pass));
   const { state, changed: fills } = await pass.computed();
   const key = varsKey(pass);
   const differ = varsAt !== key && writeStoryVars({ scriptstate: { ...pass.chat.scriptstate }, localLore: pass.chat.localLore }, state, pass);
   if (!differ) varsAt = key;
   const ends = storyEndFixes(pass.chat, pass.table, pass.survey, { canPlay });
 
-  const battle = newChatStart(pass.chat, settings) || optionsBehind(pass.chat, settings);
+  const battle = newChatStart(pass.chat, settings) || chatRulesDue(pass.chat, settings) || optionsBehind(pass.chat, settings);
   return { lore, vars: differ || fills, follow: followMoves(pass), behind: settingsBehind(pass.chat, chatSettings(pass.chat, settings)), battle, world: worldBehind(pass.chat),
     settle: acts.settleQueue({ message: pass.chat.message, scriptstate: { ...pass.chat.scriptstate } }),
     lost: lostResult(pass.chat, pass.last, pass.table) >= 0, ends: ends.drop.length + ends.add.length > 0,
@@ -1767,8 +2104,11 @@ function playedAt(snapshot, ctx) {
   try {
     const result = snapshotResult(sim, snapshot, { levelUp: ctx.levelUp, exp: ctx.exp });
 
-    const before = battlesBefore(snapshot.spec);
-    return { ...battleRecord(snapshot.spec, result), ...(before.length ? { before } : {}) };
+    const before = battlesBefore(snapshot.spec), spec = snapshot.spec;
+
+    return { ...battleRecord(spec, result), ...(before.length ? { before } : {}),
+      formGen: Number.isInteger(spec?.formGen) ? spec.formGen : null, ...(spec?.battleRule != null ? { battleRule: spec.battleRule } : {}),
+      ...(spec && Object.hasOwn(spec, 'abilityEra') ? { abilityEra: spec.abilityEra } : {}) };
   } catch (error) {
     if (!error?.unresumable) throw error;
     console.warn('[poke-battle] 이야기로 끝난 배틀의 자동 저장을 다시 넣지 못함', error);
@@ -1791,18 +2131,18 @@ function storyEndFailed(pass, key) {
 const MESSAGE_FIXES = ['follow', 'lost', 'ends', 'handBack', 'rekey'];
 const needsWrite = (fixes, { messages = true } = {}) => Object.entries(fixes).some(([name, on]) => on && (messages || !MESSAGE_FIXES.includes(name)));
 
-function writeFixes(pass, fixes, { messages = true, attach = null, defer = false } = {}) {
+function writeFixes(pass, fixes, { messages = true, attach = null, defer = false, sending = false } = {}) {
   return whenQuiet(pass.target, async found => {
     if (!found) return {};
     let attached;
     const ctx = messages && fixes.ends ? await storyCtx() : null;
     const wrote = await writeRecords(found, chat => {
       attached = attach?.(chat);
-      if (fixes.lore) setLore(chat, true, { other: notCompatBot(pass), battles: !battlesOff(chat), rule: loreRuleNow(chat) });
-
-      if (fixes.battle) { recordNewChatStart(chat, settings); recordOptions(chat, settings); }
+      if (fixes.battle) { recordNewChatStart(chat, settings); recordChatRulesStart(chat, settings); recordOptions(chat, settings); }
 
       if (fixes.behind || fixes.battle) recordSettingChange(chat, chatSettings(chat, settings));
+
+      if (fixes.lore) setLore(chat, true, { battles: !battlesOff(chat), rule: loreRuleNow(chat, pass) });
 
       if (fixes.world) recordWorldChange(chat);
       if (messages) {
@@ -1819,7 +2159,7 @@ function writeFixes(pass, fixes, { messages = true, attach = null, defer = false
     }, { vars: !!(fixes.vars || fixes.lore || (messages && (fixes.lost || fixes.ends || fixes.rekey))) });
     if (wrote === HELD) await clearDerived(found, { messages });
     return { attached };
-  }, { defer });
+  }, { defer, sending });
 }
 
 async function catchUp(pass) {
@@ -1842,7 +2182,7 @@ function sendPiece(chat, target, what) {
   if (!got) return null;
   const { source, at, notes = [] } = got;
   const point = sentPoint(chat, key, { ended: at.ended, stage: source.stage });
-  const range = sendRange({ sent: point, log: source.log ?? [], to: at.to, ended: at.ended, dex: sim.Dex });
+  const range = sendRange({ sent: point, log: source.log ?? [], to: at.to, ended: at.ended, dex: sim.Dex, illusions: illusionsOf(source) });
 
   if (!range) {
     if (!notes.length) return null;
@@ -1948,7 +2288,8 @@ function liveWhat(origin) {
   const screen = live.app.screen();
   const shown = Number.isInteger(progress.shown) ? progress.shown : progress.log.length;
   const snapshot = live.app.snapshot();
-  return () => ({ source: { battle: origin.battle, own: ownStarts(origin.stage), result: null, log: progress.log, screen: screen.lines, screenHp: screen.hp, stage: stageOf(origin.stage) },
+  return () => ({ source: { battle: origin.battle, own: ownStarts(origin.stage), result: null, log: progress.log, screen: screen.lines, screenHp: screen.hp, stage: stageOf(origin.stage),
+    illusions: progress.result?.illusions ?? null, raid: !!origin.stage?.raid },
     at: { to: shown, ended: false, screenEnd: screen.lines.length, snapshot } });
 }
 
@@ -1969,7 +2310,9 @@ function sendCommitted(target, options) {
     const info = surveyBattles(chat, readTable(chat)).battles.get(target.key);
     if (!last || last.blockKey !== target.key || info?.committed !== 'done' || info.result.tag !== last.tag) throw failed('noRecord');
     const screen = last.result.screen ?? [], log = last.result.log ?? [];
-    return { source: { battle: last.battle, own: last.result.own ?? null, result: last.result, log, screen, screenHp: last.result.screenHp ?? [], stage: last.result.stage },
+
+    const raid = !!readTable(chat).meta?.[last.tag]?.raid;
+    return { source: { battle: last.battle, own: last.result.own ?? null, result: last.result, log, screen, screenHp: last.result.screenHp ?? [], stage: last.result.stage, raid },
       at: { to: log.length, ended: true, endTurn: last.result.turn ?? 0, screenEnd: screen.length, snapshot: null } };
   }, options);
 }
@@ -2116,7 +2459,8 @@ async function plannedWhat(where, extra = null) {
   const what = chat => {
     const again = chainIn({ id: where.id, chat });
     if (!again || again.end?.check !== chain.end?.check || !samePoint(again.position.point, position.point)) return null; // the battle or its commands changed meanwhile
-    return { source: { battle, own: ownStarts(end.spec), result: over, log: read.log, screen: read.lines, screenHp: read.hp, stage: stageOf(end.spec) }, notes,
+    return { source: { battle, own: ownStarts(end.spec), result: over, log: read.log, screen: read.lines, screenHp: read.hp, stage: stageOf(end.spec), illusions: read.illusions ?? null,
+      raid: !!end.spec?.raid }, notes,
       at: { to: read.log.length, ended: false, screenEnd: read.lines.length, snapshot: end } };
   };
   return { target: { ...where.target, key: position.key, lang }, what, acts: tell.map(row => row.act) };
@@ -2170,7 +2514,28 @@ export async function queueAction(action, target = null) {
   return queued === HELD ? null : queued || null;
 }
 
-export async function fishCast(rod, target = null) {
+function castIn(chat, ctx, rod) {
+  const { state } = acts.pendingState(chat, ctx);
+  const cast = castNow(chat, { rod, bag: state.bag, state, levels: hatchedParty(state).map(mon => mon.set.level), actions: acts.fishCasts(chat),
+    speciesName: id => sim.Dex.species.get(id).name, bstOf: id => sim.Dex.species.get(id).bst });
+  if (cast.rule) throw refused(ruleError(cast.rule));
+  if (cast.why) throw failed(cast.why);
+
+  if (zoneView(chat, { at: cast.at, actions: acts.zoneActions(chat) })?.tries.left === 0) throw failed('usedUp');
+  return cast;
+}
+
+export async function fishPeek(rod, target = null) {
+  const pass = await actionPass();
+  if (!pass) return null;
+  if (target && idOf(target) !== pass.id) throw failed('sceneMoved');
+  if (quietIn(pass.id)) throw failed('replying');
+  if (battleIn(pass).key) throw failed('inBattle');
+  const cast = castIn(pass.chat, await storyCtx(), rod);
+  return { rod, id: cast.id, n: cast.n, hook: cast.hook, place: cast.place };
+}
+
+export async function fishCast(rod, target = null, { expect = null } = {}) {
   const pass = await actionPass();
   if (!pass) return null;
   const to = target ?? pass.target;
@@ -2180,11 +2545,8 @@ export async function fishCast(rod, target = null) {
   const wrote = await writeChat(to, (chat, found) => {
     if (battleIn({ id: idOf(found.target), chat }).key) throw failed('inBattle');
     battle = null;
-    const { state } = acts.pendingState(chat, ctx);
-    cast = castNow(chat, { rod, bag: state.bag, levels: hatchedParty(state).map(mon => mon.set.level), actions: acts.fishCasts(chat),
-      speciesName: id => sim.Dex.species.get(id).name });
-    if (cast.rule) throw refused(ruleError(cast.rule));
-    if (cast.why) throw failed(cast.why);
+    cast = castIn(chat, ctx, rod);
+    if (expect && (cast.id !== expect.id || cast.n !== expect.n || cast.hook.kind !== expect.hook?.kind)) throw failed('sceneMoved');
     try { acts.queueAction(chat, ctx, cast.action, { salt: String(Math.random()) }); } catch (error) { throw refused(error); }
     if (cast.block) {
       appendCast(chat, cast);
@@ -2196,6 +2558,220 @@ export async function fishCast(rod, target = null) {
   if (wrote !== true) throw failed('sceneMoved');
   return battle ? { ...cast.result, battle } : cast.result;
 }
+
+const ZONE_WHY = { noZone: 'sceneMoved', past: 'sceneMoved', usedUp: 'usedUp', locked: 'inBattle', inBattle: 'inBattle', noRow: 'sceneMoved', replying: 'replying', noDen: 'sceneMoved' };
+
+const held = new Map();
+let heldVersion = 0;
+
+function hold(id, entry) {
+  const list = held.get(id) ?? [];
+  list.push(entry);
+  held.set(id, list);
+  heldVersion++;
+  return () => {
+    const now = held.get(id) ?? [];
+    const at = now.indexOf(entry);
+    if (at >= 0) now.splice(at, 1);
+    if (!now.length) held.delete(id);
+    heldVersion++;
+    changed();
+  };
+}
+const virtualMemo = new WeakMap();
+
+function virtualPass(pass) {
+  const list = pass ? held.get(pass.id) : null;
+  if (!list?.length) return pass;
+  const kept = virtualMemo.get(pass);
+  if (kept?.version === heldVersion) return kept.pass;
+  const chat = copyChat(pass.chat);
+  let any = false;
+  for (const entry of list) {
+    try { if (entry.apply(chat)) any = true; } catch (error) { if (settings.debug) console.info('[poke-battle] 기다리는 동안의 기록 하나를 화면에 얹지 못함', error); }
+  }
+  const out = any ? makePass(pass.charIndex, pass.chatIndex, chat, { chaId: pass.target.chaId, name: pass.bot, lore: pass.lore }, pass.seq) : pass;
+  virtualMemo.set(pass, { version: heldVersion, pass: out });
+  return out;
+}
+
+const replyingIn = pass => !!pass && quietIn(pass.id) > 0;
+
+function zoneIn(chat, ctx, key, { search = null, quiet = true, waited = false } = {}) {
+  const { state } = acts.pendingState(chat, ctx);
+  const e = zoneExplore(chat, { state, actions: acts.zoneActions(chat), levels: hatchedParty(state).map(mon => mon.set.level), search, key, quiet, waited,
+    speciesName: id => sim.Dex.species.get(id).name, dex: sim.Dex, learnset: id => levelUpMoves(ctx, id), ctx });
+  if (e.rule) throw refused(ruleError(e.rule));
+  if (e.why) throw failed(ZONE_WHY[e.why] ?? e.why);
+  if (e.view.key !== key) throw failed('sceneMoved');
+  return e;
+}
+
+function writeTry(chat, ctx, e) {
+  try { acts.queueAction(chat, ctx, e.action, { salt: String(Math.random()) }); } catch (error) { throw refused(error); }
+  if (!e.block) return null;
+  appendZone(chat, e);
+  return battlesIn(chat.message[e.at], e.at, rulesAt(chat)(e.at)).at(-1)?.key ?? null; // the block just appended is the message's last
+}
+
+async function zoneTry(target, key, { search = null } = {}) {
+  const pass = await actionPass();
+  if (!pass) throw failed('noChat');
+  const to = target ?? pass.target;
+  if (idOf(to) !== pass.id) throw failed('sceneMoved');
+  const ctx = await storyCtx();
+  if (replyingIn(pass)) return zoneTryWaiting(pass, to, ctx, key, search);
+  let e = null, battle = null;
+  const wrote = await writeChat(to, (chat, found) => {
+    if (battleIn({ id: idOf(found.target), chat }).key) throw failed('inBattle');
+    e = zoneIn(chat, ctx, key, { search });
+    battle = writeTry(chat, ctx, e);
+    return true;
+  }, { vars: true, missing: true });
+  if (wrote === HELD) return null;
+  if (wrote !== true) throw failed('sceneMoved');
+  return { result: e.result, battle, left: Math.max(0, e.view.tries.left - 1) };
+}
+
+async function zoneTryWaiting(pass, to, ctx, key, search) {
+  const now = virtualPass(pass);
+  if (battleIn(now).key) throw failed('inBattle');
+  const e = zoneIn(now.chat, ctx, key, { search, quiet: false });
+  const copy = copyChat(now.chat);
+  const battle = writeTry(copy, ctx, e);
+  const same = r => r?.n === e.n && r.got === e.result.got && r.species === (e.result.species ?? undefined) && r.item === (e.result.item ?? undefined);
+  const tried = chat => acts.zoneActions(chat).some(a => { const z = zoneRecordOf(a); return z?.key === key && z.n === e.n && isTry(z); });
+  const release = hold(pass.id, { apply: chat => {
+    if (tried(chat)) return false;
+    const queue = acts.readQueue(chat);
+    acts.writeQueue(chat, { ...queue, since: queue.since ?? { chatId: chat.message.at(-1)?.chatId ?? null, count: chat.message.length },
+      actions: [...queue.actions, { id: `held:${key}:${e.n}`, type: 'zone', at: Date.now(), ops: e.action.ops }] });
+    if (e.block) appendZone(chat, e);
+    return true;
+  } });
+  writeChat(to, chat => {
+    if (tried(chat)) return false;
+    const now2 = zoneIn(chat, ctx, key, { search, waited: true });
+    if (!same({ n: now2.n, ...now2.result, species: now2.result.species, item: now2.result.item })) throw failed('sceneMoved');
+    writeTry(chat, ctx, now2);
+    return true;
+  }, { vars: true, missing: true }).catch(error => console.warn('[poke-battle] 기다리는 동안 한 탐사를 쓰지 못함', error)).finally(release);
+  changed();
+  return { result: e.result, battle, left: Math.max(0, e.view.tries.left - 1) };
+}
+
+const zoneBattleMemo = new WeakMap();
+function zoneBattlesOf(pass) {
+  if (!pass?.chat) return new Map();
+  let kept = zoneBattleMemo.get(pass);
+  if (!kept) {
+    const ledger = zoneLedger(pass.chat, acts.zoneActions(pass.chat, { survey: pass.survey }));
+    kept = new Map([...ledger.battles, ...[...ledger.raids].map(([key, r]) => [key, { zone: r.zone, n: null, index: r.index, told: true, raid: true }])]);
+    zoneBattleMemo.set(pass, kept);
+  }
+  return kept;
+}
+
+const zoneBattleNow = (pass, key) => ({ status: battleIn(pass).card(key), undo: mayUndo(pass, key) });
+
+async function zoneBattle(target, key, action) {
+  const pass = await actionPass();
+  if (!pass) throw failed('noChat');
+  if (target && idOf(target) !== pass.id) throw failed('sceneMoved');
+  notices.delete(key);
+
+  const now = replyingIn(pass) ? virtualPass(pass) : pass;
+  const press = { key, action, index: findBlockMessage(now.chat, key), ...(now !== pass || replyingIn(pass) ? { virtual: now } : {}) };
+  try {
+    if (action === 'resume') return shownIn(pass.id)?.key === key ? await reopen() : await startBattle(press, { mode: 'resume' });
+    if (action === 'open') return await startBattle(press);
+    throw failed('unknown');
+  } catch (error) {
+    if (error?.why) throw error;
+    await showError(error);
+    return false;
+  }
+}
+
+async function zoneRedo(target, key, cancels = []) {
+  if (settings.iron) throw failed('ironMode');
+  const pass = await actionPass();
+  if (!pass) throw failed('noChat');
+  if (target && idOf(target) !== pass.id) throw failed('sceneMoved');
+  if (quietIn(pass.id)) throw failed('replying');
+
+  const zoneOf = zoneBattlesOf(pass).get(key);
+  const zone = zoneOf ? zoneView(pass.chat, { at: zoneOf.index, actions: acts.zoneActions(pass.chat, { survey: pass.survey }), survey: pass.survey }) : null;
+  if (zone?.fighting || battleIn(pass).key) throw failed('inBattle');
+  const later = cancels.filter(k => k !== key);
+  const cancel = chat => {
+    for (const k of later) {
+      removeResult(chat, k);
+      leaveAttempt(chat, k);
+      setOpenedAt(chat, k, false);
+      setMark(chat, k, MARK.discarded);
+    }
+    if (later.length) setFollow(chat, null);
+  };
+  const ctx = await storyCtx();
+  const copy = copyChat(pass.chat);
+  cancel(copy);
+  if (!mayUndo({ id: pass.id, chat: copy }, key)) throw failed('storyOn');
+  partyToFight(encounterBase(copyChat(copy), key, ctx).state);
+  if (later.length) {
+    if (later.includes(shownIn(pass.id)?.key) || later.includes(active?.key)) await dropActive();
+    dropGuards(pass.id);
+    const wrote = await writeChat(pass.target, cancel, { vars: true, missing: true });
+    if (wrote === HELD) throw failed('writeBlocked');
+  }
+  notices.delete(key);
+  try { return await startBattle({ key, action: 'retry', index: findBlockMessage((await actionPass())?.chat ?? pass.chat, key) }, { mode: 'retry' }); } catch (error) {
+    if (error?.why) throw error;
+    await showError(error);
+    return false;
+  }
+}
+
+async function queueZone(target, run, { after, open = null }) {
+  const pass = await actionPass();
+  if (!pass) throw failed('noChat');
+  const to = target ?? pass.target;
+  if (idOf(to) !== pass.id) throw failed('sceneMoved');
+  if (quietIn(pass.id)) throw failed('replying');
+  open?.(pass);
+  const ctx = await storyCtx();
+  let out = null;
+  const wrote = await writeChat(to, (chat, found) => {
+    if (battleIn({ id: idOf(found.target), chat }).key) throw failed('inBattle');
+    const done = run(chat, ctx);
+    if (done.why) throw failed(ZONE_WHY[done.why] ?? done.why);
+    try { acts.queueAction(chat, ctx, done.action, { salt: String(Math.random()) }); } catch (error) { throw refused(error); }
+    out = after(chat, done);
+    return true;
+  }, { vars: true, missing: true });
+  if (wrote === HELD) throw failed('writeBlocked');
+  if (wrote !== true) throw failed('sceneMoved');
+  return out;
+}
+
+const zoneTellRow = (target, key, n, on) => queueZone(target, (chat, ctx) => zoneTell(chat, { actions: acts.zoneActions(chat), key, n, on, ctx }),
+  { after: () => true });
+
+const raidsOpenIn = chat => !!chat && raidRule(ruleSpecNow(chat, 'galar')).ok;
+
+function zoneDenChallenge(target, key) {
+  return queueZone(target, (chat, ctx) => zoneDen(chat, { state: acts.pendingState(chat, ctx).state, actions: acts.zoneActions(chat), key, dex: sim.Dex,
+    speciesName: id => sim.Dex.species.get(id).name, learnset: id => levelUpMoves(ctx, id), ctx }), {
+    open: pass => { if (!raidsOpenIn(pass.chat)) throw failed('raidClosed'); },
+    after: (chat, e) => { appendZone(chat, e); return battlesIn(chat.message[e.at], e.at, rulesAt(chat)(e.at)).at(-1)?.key ?? null; },
+  });
+}
+
+const zoneDenWish = (target, key) => queueZone(target, (chat, ctx) => zoneWish(chat, { state: acts.pendingState(chat, ctx).state, actions: acts.zoneActions(chat), key,
+  dex: sim.Dex, ctx }), { after: () => true });
+
+const zonePickUp = (target, key) => queueZone(target, (chat, ctx) => zonePick(chat, { state: acts.pendingState(chat, ctx).state, actions: acts.zoneActions(chat), key, ctx }),
+  { after: (chat, got) => got.item });
 
 export async function writeBotTravel(change, target) {
   const values = Object.entries(compatTravelVars(change)).map(([name, value]) => [`$${name}`, value]);
@@ -2240,12 +2816,14 @@ async function onInput(text) {
   if (typeof text !== 'string') return undefined;
   try {
     const pass = await readPass(null, { fresh: true });
+
+    if (isOn(pass) && !pass.unreadable) armReplyWait(pass.id, pass.chat);
     await compatForInput(pass); // the character card as the prompt will see it
     if (!pass) return undefined;
     const fixes = await pendingFixes(pass);
 
     if (!isOn(pass) || pass.unreadable) {
-      if (needsWrite(fixes, { messages: false })) await writeFixes(pass, fixes, { messages: false });
+      if (needsWrite(fixes, { messages: false })) await writeFixes(pass, fixes, { messages: false, sending: true });
       return undefined;
     }
 
@@ -2253,7 +2831,7 @@ async function onInput(text) {
     const planned = await plannedWhat(pass, aux?.row);
     if (!liveOrigin(pass) && !planned && !acts.readQueue(pass.chat).actions.length && !needsWrite(fixes, { messages: false })) return undefined;
     const ctx = await storyCtx();
-    const { attached } = await writeFixes(pass, fixes, { messages: false, attach: chat => {
+    const { attached } = await writeFixes(pass, fixes, { messages: false, sending: true, attach: chat => {
       const origin = liveOrigin({ id: pass.id, chat });
       const from = planned ?? (origin && { target: origin, what: liveWhat(origin), acts: [] });
       const piece = from?.what && sendPiece(chat, from.target, from.what);
@@ -2281,15 +2859,34 @@ async function onPrompt(text) {
   const pass = await sharedPass(text);
   if (!isOn(pass)) return undefined;
 
-  const latest = acts.isLatestOwn(pass.chat, text);
-  const naming = { names: dexName, lang: currentLang(pass.chat) };
+  const plain = !/<\s*pkb/i.test(text) && !(pass.moved && dropTaken(text) !== text);
+  const naming = where => ({ names: dexName, lang: currentLang(where.chat), commands: commandsOn(settings) });
+  const prompt = (where, latest, ctx = null, hold = false) => acts.promptText(text, where.chat, where.table, { ...naming(where),
+    guide: settings.oocTrial ? withGuide : null, moved: where.moved, ctx, latest, hold });
 
-  if (!text.includes('<pkb') && !acts.readQueue(pass.chat).actions.length && !(pass.moved && dropTaken(text) !== text)) {
-    const log = latest ? acts.passingLog(pass.chat, await storyCtx(), naming) : '';
-    return log ? `${text.replace(/\s+$/, '')}\n${log}` : undefined;
+  const only = async where => acts.latestTagIn(where.chat, text, where.table) || (acts.isLatestOnly(where.chat, text) && !(await isGreeting(where, text)));
+  const latestFresh = async ({ anyway = false } = {}) => {
+    if (!anyway && !(acts.isLatestOwn(pass.chat, text) || acts.latestTagIn(pass.chat, text, pass.table))) return null;
+    const fresh = await readPass();
+    return isOn(fresh) && await only(fresh) ? fresh : null;
+  };
+
+  if (replacerReady) {
+    if (plain && text.trim()) return undefined;
+    const out = plain ? '' : prompt(pass, 'request');
+    if (out.trim()) return out;
+    const fresh = await latestFresh({ anyway: true });
+    const pieces = fresh ? acts.latestPieces(fresh.chat, fresh.table, { ...naming(fresh), ctx: await sendCtx(currentLang(fresh.chat)) }) : null;
+    return pieces?.line || pieces?.log || pieces?.top ? prompt(fresh, 'request', null, true) : plain ? undefined : out;
   }
-  return acts.promptText(text, pass.chat, pass.table, { ...naming, guide: settings.oocTrial ? withGuide : null, commands: commandsOn(settings), moved: pass.moved,
-    ctx: latest ? await storyCtx() : null });
+  const fresh = await latestFresh();
+  if (fresh) {
+    const ctx = await sendCtx(currentLang(fresh.chat));
+    if (!plain || acts.readQueue(fresh.chat).actions.length) return prompt(fresh, 'attach', ctx);
+    const { log, top } = acts.latestPieces(fresh.chat, fresh.table, { names: dexName, lang: currentLang(fresh.chat), ctx });
+    return log || top ? [top, text.replace(/\s+$/, ''), log].filter(Boolean).join('\n') : undefined;
+  }
+  return plain ? undefined : prompt(pass, null);
 }
 
 let deviceBox = null, deviceReady = null;
@@ -2384,23 +2981,34 @@ let windowChanges = Promise.resolve();
 function changeInWindow(target, next) {
   const change = async () => {
     if (target) {
-      try { await writeChat(target, chat => [recordOptions(chat, next), recordSettingChange(chat, chatSettings(chat, next))].some(Boolean), { vars: true }); } catch (error) { console.error(error); }
+
+      try {
+        await writeChat(target, chat => [recordOptions(chat, settings), recordSettingChange(chat, chatSettings(chat, settings)), recordOptions(chat, next),
+          recordSettingChange(chat, chatSettings(chat, next))].some(Boolean), { vars: true });
+      } catch (error) { console.error(error); }
     }
     return keepSettings(next);
   };
   return windowChanges = windowChanges.then(change, change);
 }
 
-const battleRuleOf = pass => (pass?.chat && isOn(pass) ? { value: battleRuleNow(pass.chat, settings).value, status: readBattleRule(pass.chat).status } : null);
+const chatRulesOf = pass => {
+  if (!pass?.chat || !isOn(pass)) return null;
+  const kind = { other: otherBotChat(pass.chat), masked: strengthBots.has(pass.target?.chaId) };
+  return { ...chatRulesNow(pass.chat, settings), levels: levelChoices(kind), strength: kind.other || kind.masked };
+};
 
-function changeBattleRule(target, value) {
+function changeChatRules(target, patch) {
   const change = async () => {
     let after = null;
     const wrote = await writeChat(target, (chat, found) => {
-      const changed = recordBattleRule(chat, value, settings);
-      recordSettingChange(chat, chatSettings(chat, settings));
-      after = battleRuleOf({ ...found, chat });
-      return changed;
+      const { battleRule, ...rows } = patch;
+
+      const { started, first, ruled, rowed, kept } = writeChatRules(chat, { battleRule, rows }, settings);
+
+      const lored = isOn(found) && setLore(chat, true, { battles: !battlesOff(chat), rule: loreRuleNow(chat, found) });
+      after = chatRulesOf({ ...found, chat });
+      return started || first || ruled || rowed || kept || lored;
     }, { vars: true, missing: true });
     if (wrote === HELD) throw failed('writeBlocked');
     watchSoon();
@@ -2418,7 +3026,7 @@ export async function openSettings() {
   try {
 
     const preparing = mountPreparing({ lang: await openLang() });
-    let pass, bot = null, persona, picture = null, imports = null, chatBattles = null, chatRule = null, packs = [];
+    let pass, bot = null, persona, picture = null, imports = null, chatBattles = null, chatGame = null, chatRules = null, packs = [];
     try {
       await showWindow(owner, { full: true });
 
@@ -2432,11 +3040,12 @@ export async function openSettings() {
       if (pass) bot = { name: (await characterAt(pass.charIndex, pass.chat, { fresh: true }))?.name ?? '', compat: compatStatus.get(pass.target?.chaId) ?? '' };
       if (pass) imports = importsOf(pass.chat);
       if (pass) chatBattles = battlesOffOf(pass.chat);
-      chatRule = battleRuleOf(pass);
+      if (pass) chatGame = gameWorldIn(pass);
+      chatRules = chatRulesOf(pass);
     } finally { preparing.remove(); }
     const unreadable = isUnreadable(settingsStatus);
     const lang = currentLang(pass?.chat);
-    app = mountSettings({ settings, bot, persona, notice: unreadable ? settingsUnreadable(lang) : '', picture, imports, battlesOff: chatBattles, battleRule: chatRule, voicePacks: packs, lang,
+    app = mountSettings({ settings, bot, persona, notice: unreadable ? settingsUnreadable(lang) : '', picture, imports, battlesOff: chatBattles, gameWorld: chatGame, chatRules, voicePacks: packs, lang,
       inUse: { lang }, // the language row when no language is chosen
       onPicture: next => savePicture(risuai.pluginStorage, persona, next),
       onVoicePackAdd: files => voicePacks.add(files), onVoicePackRemove: id => voicePacks.remove(id),
@@ -2444,8 +3053,10 @@ export async function openSettings() {
       onChange: next => changeInWindow(pass?.target, next),
       onImport: () => openImport(pass.target, next => app.setImports(next)),
       onCancelImport: id => cancelImportIn(pass.target, id),
+      onSlots: mode => openSlots(mode, pass.target),
       onBattlesOff: off => switchBattlesIn(pass.target, off),
-      onBattleRule: value => changeBattleRule(pass.target, value),
+      onGameWorld: value => switchGameWorldIn(pass.target, value),
+      onChatRules: patch => changeChatRules(pass.target, patch),
       onClose: async () => { settingsApp = undefined; importApp?.close(); await hideWindow(owner); } });
     settingsApp = app;
   } finally {
@@ -2455,6 +3066,22 @@ export async function openSettings() {
 }
 
 const battlesOffOf = chat => ({ off: battlesOff(chat), status: readBattlesOff(chat).status });
+
+const gameWorldRecord = chat => ({ value: gameWorldOf(chat), status: readGameWorld(chat).status });
+const gameWorldIn = where => (otherBotChat(where.chat) ? gameWorldRecord(where.chat) : null);
+
+async function switchGameWorldIn(target, value) {
+  let after = null;
+  const wrote = await writeChat(target, (chat, found) => {
+    importLock(found, chat);
+    const done = setGameWorld(chat, value);
+    after = gameWorldRecord(chat);
+    return done;
+  }, { vars: true, missing: true });
+  if (wrote === HELD) throw failed('writeBlocked');
+  watchSoon();
+  return after;
+}
 
 async function switchBattlesIn(target, off) {
   let after = null;
@@ -2486,10 +3113,15 @@ function importedName(mon, lang) {
 
 const importLock = (found, chat = found.chat) => { if (battleIn({ id: idOf(found.target), chat }).key) throw failed('inBattle'); };
 
-async function importStart(target) {
+async function chatOn(target) {
   const found = await locate(target);
   if (!found) throw failed('chatGone');
   if (!isOn(found)) throw failed('writeBlocked');
+  return found;
+}
+
+async function importStart(target) {
+  const found = await chatOn(target);
   importLock(found);
   const ctx = await storyCtx();
   const { state, holds } = acts.pendingState(found.chat, ctx);
@@ -2502,7 +3134,7 @@ async function openImport(target, applied) {
   if (importApp) return;
   const { found, ctx, state, holds } = await importStart(target);
   const draft = makeDraft(found.chat, state, ctx, { seed: freshSeed(), gen: draftGen(found.chat) });
-  importApp = mountImportScreen({ draft, ctx, seed: freshSeed, lang: currentLang(found.chat), gen: draftGen(found.chat),
+  importApp = mountImportScreen({ draft, ctx, seed: freshSeed, lang: currentLang(found.chat), gen: draftGen(found.chat), machineStandard: acts.machineStandardNow(found.chat, ctx),
     onApply: async edited => applied(await applyImportTo(target, edited, ctx, holds)),
     onClose: () => { importApp = undefined; } });
 }
@@ -2515,7 +3147,7 @@ async function debugScreen(target, screen) {
   await showWindow(owner, { full: true });
   try {
     await new Promise(resolve => {
-      importApp = mountImportScreen({ ctx, seed: freshSeed, lang: currentLang(found.chat), gen: draftGen(found.chat), ...options,
+      importApp = mountImportScreen({ ctx, seed: freshSeed, lang: currentLang(found.chat), gen: draftGen(found.chat), machineStandard: acts.machineStandardNow(found.chat, ctx), ...options,
         onApply: edited => applyImportTo(target, edited, ctx, holds), onClose: () => { importApp = undefined; resolve(); } });
     });
   } finally { await hideWindow(owner); }
@@ -2584,15 +3216,11 @@ const askedList = () => askedChats ??= (async () => {
 const importAllowed = x => isOn(x) && !x.unreadable && !battleIn(x).key;
 let offerSeen = null;
 
-const notCompatBot = x => (x?.target?.chaId && compatSeen.has(x.target.chaId) ? !compatBots.has(x.target.chaId) : null);
-
-const knownOtherBot = x => notCompatBot(x) === true;
-
 const askedKey = (id, chat) => { const back = importTurn(chat).back; return back ? `${id}:${back.id}` : id; };
 
 async function offerOf(pass) {
   const allowed = importAllowed(pass);
-  const other = knownOtherBot(pass);
+  const other = otherBotChat(pass.chat);
   const key = JSON.stringify([pass.key, allowed, other]);
   if (offerSeen?.key !== key) {
     const state = await pass.state();
@@ -2621,18 +3249,116 @@ export async function quickImport(target, { asked = false } = {}) {
   const { found, ctx, state, holds } = await importStart(target);
   const offered = importOffer(found.chat, state, ctx, { allowed: true, seed: freshSeed() });
 
-  const ai = !offered && knownOtherBot(found) && importOfferAi(found.chat, state, { allowed: true });
+  const ai = !offered && otherBotChat(found.chat) && importOfferAi(found.chat, state, { allowed: true });
   const draft = offered ?? makeDraft(found.chat, state, ctx, { seed: freshSeed(), gen: draftGen(found.chat) });
   const options = ai ? { mode: 'aiAsk', manual: aiDraft(found.chat, state, ctx, aiFailedFound()), readAi: () => readPartyByAux(target, ctx) }
-    : { mode: offered ? 'quick' : 'import', draft, money: bagMoney(found.chat, compatBots.has(found.target.chaId)) }; // the panel's bag line (storyNow compat)
+    : { mode: offered ? 'quick' : 'import', draft, money: bagMoney(found.chat, compatBots.has(found.target.chaId), state) };
   const owner = {};
   await showWindow(owner, { full: true });
   try {
     await new Promise(resolve => {
-      importApp = mountImportScreen({ ...options, ctx, seed: freshSeed, lang: currentLang(found.chat), gen: draftGen(found.chat),
+      importApp = mountImportScreen({ ...options, ctx, seed: freshSeed, lang: currentLang(found.chat), gen: draftGen(found.chat), machineStandard: acts.machineStandardNow(found.chat, ctx),
         onApply: edited => applyImportTo(target, edited, ctx, holds), onClose: () => { importApp = undefined; resolve(); } });
     });
   } finally { await hideWindow(owner); }
+}
+
+let slotApp;
+const slotViewsOf = (entries, lang) => entries.map(entry => slotView(entry, { sim, names: namesFor(lang, sim) }));
+const slotViews = async lang => slotViewsOf(await readSlots(risuai.pluginStorage, sim), lang);
+/** The chat the slots act on: there, its bot on (chatOn) and readable */
+async function slotChat(target) {
+  const found = await chatOn(target);
+  if (unreadableChat(found.chat)) throw failed('unreadable');
+  return found;
+}
+
+const slotEntry = async n => (await readSlots(risuai.pluginStorage, sim))[n - 1];
+
+const slotIn = entry => { if (!entry?.slot) throw entry?.why ? fileFailure(entry.why) : failed('slotEmpty'); return entry.slot; };
+
+async function slotCheck(target, lang) {
+  const found = await slotChat(target);
+  const records = hasRecords(found.chat, acts.pendingState(found.chat, await storyCtx()).state);
+  const entries = await readSlots(risuai.pluginStorage, sim);
+  return { records, views: slotViewsOf(entries, lang), seen: { records, slots: entries.map(slotSeen) } };
+}
+
+const slotChanged = (n, entry, seen) => !!seen && slotSeen(entry) !== seen.slots[n - 1];
+/** slotChanged on slot n read now */
+const slotMoved = async (n, seen) => slotChanged(n, await slotEntry(n), seen);
+
+export async function openSlots(mode, target) {
+  if (slotApp || importApp) return;
+  const found = await slotChat(target);
+  const lang = currentLang(found.chat);
+  const ctx = await storyCtx();
+  const records = hasRecords(found.chat, acts.pendingState(found.chat, ctx).state);
+  const settingsOk = !!chatRulesOf(found)?.values;
+  slotApp = true;
+  const owner = {};
+  try {
+    await showWindow(owner, { full: true }); // (over the settings window it is opened from: that window stays)
+    const views = await slotViews(lang);
+    await new Promise(resolve => {
+      const fresh = result => (result === SLOT_CHANGED ? SLOT_CHANGED : slotViews(lang)); // the views afresh, or "changed: ask again"
+      slotApp = mountSlotScreen({ mode, lang, views, records, settings: settingsOk,
+        onCheck: () => slotCheck(target, lang),
+        onSave: async (n, withSettings, seen) => fresh(await saveToSlot(target, n, withSettings, seen)),
+        onLoad: async (n, withSettings, seen) => fresh(await loadFromSlot(target, n, withSettings, seen)),
+        onExport: exportSlot,
+        onDelete: async (n, seen) => fresh(await slotMoved(n, seen) ? SLOT_CHANGED : await deleteSlot(risuai.pluginStorage, n)),
+        onFile: async (n, text, seen) => fresh(await fileToSlot(n, text, seen)),
+        onClose: () => { slotApp = undefined; resolve(); } });
+    });
+  } finally {
+    slotApp = undefined;
+    await hideWindow(owner);
+  }
+}
+
+async function saveToSlot(target, n, withSettings, seen = null) {
+  const found = await slotChat(target);
+  const { state } = acts.pendingState(found.chat, await storyCtx());
+  const kept = withSettings ? chatSettingsOf(found.chat, settings, { gameWorld: !!gameWorldIn(found) }) : null;
+  if (await slotMoved(n, seen)) return SLOT_CHANGED;
+  await writeSlot(risuai.pluginStorage, n, makeSlot({ state, settings: kept, char: found.bot ?? '', chat: found.chat.name ?? '' }));
+}
+
+async function loadFromSlot(target, n, withSettings, seen = null) {
+  const entry = await slotEntry(n);
+  if (slotChanged(n, entry, seen)) return SLOT_CHANGED;
+  const slot = slotIn(entry);
+  const ctx = await storyCtx();
+  const wrote = await writeChat(target, (chat, found) => {
+
+    if (seen && !seen.records && hasRecords(chat, acts.pendingState(chat, ctx).state)) return false;
+    importLock(found, chat);
+    const now = Date.now();
+    if (withSettings && slot.settings) {
+      applySlotSettings(chat, slot.settings, settings, { now, gameWorld: !!gameWorldIn({ ...found, chat }) });
+      if (isOn(found)) setLore(chat, true, { battles: !battlesOff(chat), rule: loreRuleNow(chat, found) });
+    }
+    const { added } = acts.pendingState(chat, ctx);
+    commitSlotLoad(chat, slot, { now: now + 1, held: acts.heldRecords(chat, added) });
+    return true;
+  }, { vars: true, missing: true });
+  if (wrote === HELD) throw failed('writeBlocked');
+  if (wrote === false) return SLOT_CHANGED;
+  watchSoon();
+  changed();
+}
+
+async function exportSlot(n) {
+  const slot = slotIn(await slotEntry(n));
+  return { name: slotFileName(n, slot.savedAt), text: slotText(slot) };
+}
+
+async function fileToSlot(n, text, seen = null) {
+  const read = readSlotText(text, sim);
+  if (!read.slot) throw fileFailure(read.why);
+  if (await slotMoved(n, seen)) return SLOT_CHANGED;
+  await writeSlot(risuai.pluginStorage, n, read.slot);
 }
 
 const aiDraft = (chat, state, ctx, found) => makeDraft(chat, state, ctx, { seed: freshSeed(), found, gen: draftGen(chat) });
@@ -2688,6 +3414,7 @@ async function watchNow() {
     await refreshDrawn(pass);
     await refreshForge(pass);
     await shops.refresh(pass);
+    await zones.refresh(pass);
   } catch (error) { console.error(error); }
   finally {
     watching = false;
@@ -2701,7 +3428,10 @@ function recheckQuiet(id) {
   if (wait && !watchTimer) watchTimer = setTimeout(watchNow, wait);
 }
 
-export async function startStoryLink() {
+export async function startStoryLink({ pictures: route = null, sound = null } = {}) {
+  pictures = route;
+  if (sound) uiSound = sound;
+  pictures?.onChange(picturesCame);
   ({ settings, status: settingsStatus } = await loadSettings(risuai.pluginStorage));
   settings = await onThisDevice(settings); // this device's panel switches over the shared ones
   soundFeed.changed();
@@ -2715,7 +3445,7 @@ export async function startStoryLink() {
   await risuai.addRisuScriptHandler('input', onInput);
 
   if (globalThis.pokeBattleDebug) Object.assign(globalThis.pokeBattleDebug, { queueAction, pendingParty });
-  doc = await risuai.getRootDocument();
+  doc = await windowDown(async lower => { if (windows.length) await lower(); return risuai.getRootDocument(); }); // may ask the main-screen permission (mainDom)
   if (doc) {
     try { await installSheet(); } catch (error) { console.warn('[poke-battle] 카드 CSS 를 넣지 못함 — 메시지마다 넣는다', error); }
     const app = await doc.getElementById('app');

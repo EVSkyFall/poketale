@@ -1,5 +1,5 @@
 // from pokerogue src/battle-scene.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/field/arena.ts @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/field/arena-base.ts @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/phases/summon-phase.ts @ 7d7da4a8 (AGPL-3.0-only)
@@ -7,7 +7,7 @@
 // from pokerogue src/phases/faint-phase.ts @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/phases/damage-anim-phase.ts @ 7d7da4a8 (AGPL-3.0-only)
 import Phaser from 'phaser';
-import { Assets, prefetchImages } from './assets.js';
+import { Assets } from './assets.js';
 import { BattleAudio } from './audio.js';
 import { PokemonSprite } from './sprites/pokemon.js';
 import { BattleInfo } from './ui/battle-info.js';
@@ -24,10 +24,10 @@ import { BattleEffects } from './effects.js';
 import { TeraView } from './tera.js';
 import { DynamaxView } from './dynamax.js'; // Dynamax grow / glow / shrink
 import { BattleLevel } from './level.js';
-import { createArena, biomeKey, DEFAULT_BIOME } from './arena.js'; // biomes
+import { createArena, biomeKey, chooseBiomeProps, DEFAULT_BIOME } from './arena.js'; // biomes
 import { BattleEncounter } from './encounter.js'; // trainer entrance, player's ball throw
 import { openParticles, ballTint, loadBallThrow } from './ball-throw.js'; // ball-open particles
-import { ballFrame, loadItemIcons } from './ui/bag.js'; // the ball the mon was caught in (Poke Ball when the ball has no image)
+import { ballFrame, loadItemIcons } from './ui/bag.js';
 import { chargeFile, hasAnimation, userMoveFiles } from './anims/data.js';
 import { loadStatStage } from './anims/stat-stage.js';
 import { LoadError } from './retry.js';
@@ -35,7 +35,8 @@ import { installGameSpeed } from './game-speed.js'; // game speed
 import { fitCamera } from './quality.js'; // render quality
 import { viewWords } from './words.js'; // the frame's words in the view's language
 import BAG_ICONS from '../data/bag-icons.json' with { type: 'json' }; // pb_particles atlas
-import { fieldPositions, checkPosition, isPlayerSide, infoLayout } from './positions.js'; // single / double field positions
+import { fieldPositions, checkPosition, isPlayerSide, infoLayout, QUAD } from './positions.js'; // single / double / 4-slot raid field positions
+import { RaidStatus } from './raid-status.js';
 
 const COMMON_ANIMS = ['burn', 'confusion', 'frozen', 'health-up', 'paralysis', 'poison', 'sleep', 'use-item'];
 
@@ -48,7 +49,7 @@ export class BattleScene extends Phaser.Scene {
     this.words = viewWords(options.lang); // the frame's words (view/words.js)
     this.pokemon = {}; this.info = {}; this.biomeObjects = []; this.double = false; this.tag = false;
     this.summonCount = { player: 0, enemy: 0 };
-    this.prefetched = prefetchImages(options); // start fetching UI and biome images while Phaser boots (preload reuses them)
+    this.assets = new Assets(this, life, options); // start fetching UI and biome images while Phaser boots
   }
   create() {
     if (this.life.signal.aborted) return;
@@ -65,7 +66,6 @@ export class BattleScene extends Phaser.Scene {
     this.field = this.add.container(0, 0).setScale(6);
     this.fieldUI = this.add.container(0, 1080).setScale(6).setDepth(1);
     this.ui = this.add.container(0, 1080).setScale(6).setDepth(2);
-    this.assets = new Assets(this, this.life, this.options);
     this.assets.localUrl = animPackUrls(this.life.signal); // pictures and sounds of our own move anims (view/anims/pack-files.js)
     this.audio = new BattleAudio(this.assets, this.options.parent, this.options);
     this.audio.speed = () => this.gameSpeed.speed;
@@ -79,22 +79,25 @@ export class BattleScene extends Phaser.Scene {
     this.encounter = new BattleEncounter(this); // battle start sequence (view/encounter.js)
     this.stopTapBack = installTapBack(this); // view/ui/tap-back.js
   }
-  async prepare({ mons, moves = [], biome, biomeProps, enemyTrainer, enemyBlack, playerTrainer, playerBlack, enemyTrainer2, enemyBlack2, double = false, tag = false }) {
-    this.double = !!double;
+  async prepare({ mons, moves = [], biome, biomeProps, enemyTrainer, enemyBlack, playerTrainer, playerBlack, enemyTrainer2, enemyBlack2, double = false, tag = false, raid = null }) {
+    this.raid = raid ?? null;
+    this.double = double && raid?.slots > 2 ? QUAD : !!double; // more than two of ours: the 4-slot raid layout (positions.js QUAD)
 
     this.tag = this.double && !!tag;
 
     const arena = biomeKey(biome) ?? DEFAULT_BIOME;
     if (biome != null && !biomeKey(biome)) this.assets.diagnostics.push({ unknownBiome: String(biome) });
-    await Promise.all([this.assets.preload(mons, arena, this.double), loadFont(this.assets.base), this.audio.preload(mons), this.effects.preload(), this.tera.preload(), this.dynamax.preload(), this.levels.preload(),
+    const props = chooseBiomeProps(arena, biomeProps);
+    await Promise.all([this.assets.preload(mons, arena, this.double, props), loadFont(this.assets.base), this.audio.preload(mons), this.effects.preload(), this.tera.preload(), this.dynamax.preload(), this.levels.preload(),
       this.encounter.preload({ enemyTrainer, enemyBlack, playerTrainer, playerBlack, enemyTrainer2, enemyBlack2 }),
-      this.assets.image('pb_particles', 'images/effects/pb_particles.png', BAG_ICONS.pb_particles)]); // ball-open particles (loading-scene.ts also loads them up front)
+      this.assets.image('pb_particles', 'images/effects/pb_particles.png', BAG_ICONS.pb_particles), // ball-open particles (loading-scene.ts also loads them up front)
+      this.raid ? this.assets.image('pb_tray_ball', 'images/ui/pb_tray_ball.png') : null]) // a raid's faint balls (view/raid-status.js)
+      .finally(this.assets.clearPrefetch);
     this.life.check();
-    this.prefetched = null;
     this.audio.preloadMusic();
     this.mons = mons; this.moves = moves; // used by warmUp and end
     this.biomeObjects.forEach(object => object.destroy());
-    this.biomeObjects = createArena(this, arena, biomeProps); // [background, player base, enemy base (+props)] - arena-base.ts
+    this.biomeObjects = createArena(this, arena, props); // [background, player base, enemy base (+props)] - arena-base.ts
     if (!this.messages) this.messages = new BattleMessage(this, this.options.parent, this.life);
   }
 
@@ -115,6 +118,7 @@ export class BattleScene extends Phaser.Scene {
 
   get positions() { return fieldPositions(this.double); }
 
+  dropInfo(side) { this.info[side]?.destroy(); delete this.info[side]; }
   makeInfo(side) {
     const info = new BattleInfo(this, isPlayerSide(side), infoLayout(this.double, side));
     this.dynamax?.applyInfo(info, side);
@@ -126,16 +130,18 @@ export class BattleScene extends Phaser.Scene {
     const player = isPlayerSide(side);
     const asset = await this.assets.mon(mon, player);
     this.life.check();
-    this.pokemon[side]?.destroy(); this.info[side]?.destroy();
+
+    this.pokemon[side]?.destroy(); this.dropInfo(side);
     const pokemon = this.pokemon[side] = new PokemonSprite(this, side, mon, asset);
     this.summonCount[side] = (this.summonCount[side] ?? 0) + 1;
     const info = this.info[side] = this.makeInfo(side);
     info.init(mon);
+    if (partner) info.setPartner(true);
     this.audio.startBattleMusic();
 
     if (fromBall && player && !partner) await this.encounter?.throwFromPlayer();
 
-    const key = ballFrame(ball);
+    const key = pokemon.ballFrame = ballFrame(ball); // recall flashes the same colour
     if (fromBall) {
       const ball = this.add.sprite(player ? 36 : 248, player ? 80 : 44, 'pb', key).setOrigin(0.5, 0.625);
       this.field.add(ball);
@@ -165,7 +171,12 @@ export class BattleScene extends Phaser.Scene {
     })()]);
   }
 
-  async restore({ stages = {}, substitute = {}, hidden = {}, trainer = false, dynamax = {}, ...mons } = {}) {
+  raidStatus(state, { instant = false } = {}) {
+    this.requireReady();
+    return (this.raidBox ??= new RaidStatus(this, { corner: this.double === QUAD ? 'left' : 'right' })).show(state, { instant });
+  }
+
+  async restore({ stages = {}, substitute = {}, hidden = {}, trainer = false, dynamax = {}, raid = null, ...mons } = {}) {
     this.requireReady();
     for (const side of Object.keys(mons)) checkPosition(this.double, side);
     for (const side of Object.keys(dynamax ?? {})) if (mons[side]) mons[side] = this.dynamax.restoreMon(mons[side], dynamax[side]);
@@ -174,7 +185,7 @@ export class BattleScene extends Phaser.Scene {
       trainer ? this.encounter.restoreTrainer() : null]);
     this.life.check();
     sides.forEach(([side, mon], i) => {
-      this.pokemon[side]?.destroy(); this.info[side]?.destroy();
+      this.pokemon[side]?.destroy(); this.dropInfo(side); // (as summon)
       const pokemon = this.pokemon[side] = new PokemonSprite(this, side, mon, assets[i]);
       this.summonCount[side] = (this.summonCount[side] ?? 0) + 1; // move-cursor memory: counts as newly sent out
       pokemon.container.setVisible(true).setScale(pokemon.getSpriteScale());
@@ -186,6 +197,7 @@ export class BattleScene extends Phaser.Scene {
       if (hidden[side]) this.effects.setHidden(side, true);
     });
     this.dynamax?.settleCamera(); // zoomed out only while a Pokemon on the field is Dynamaxed (view/dynamax.js)
+    if (raid) await this.raidStatus(raid, { instant: true }); // after the boss box: the barrier gauge hangs under it
     this.audio.startBattleMusic();
   }
 
@@ -211,10 +223,10 @@ export class BattleScene extends Phaser.Scene {
     await Promise.all([...slides, ...boxes]);
     await this.dynamax?.settleCamera();
   }
-  async recall(side) {
+  async recall(side, { ball } = {}) {
     const p = this.requireMon(side);
     await Promise.all([
-      this.info[side].hide(), this.audio.play('se/pb_rel.wav'), p.tintIn(0xd52929, 250),
+      this.info[side].hide(), this.audio.play('se/pb_rel.wav'), p.tintIn(ballTint(ball ? ballFrame(ball) : p.ballFrame ?? 'pb'), 250),
       tween(this, { targets: p.container, duration: 250, ease: 'Sine.easeIn', scale: p.getSpriteScale() * 0.5 }),
     ]);
     p.container.setVisible(false);
@@ -261,7 +273,7 @@ export class BattleScene extends Phaser.Scene {
   }
   async message(text, options) { this.requireReady(); await this.messages.message(text, options); }
   playMove(id, side, targetSide, options) { this.requireReady(); return this.animations.playMove(id, side, targetSide, options); }
-  zCutIn(side, id) { this.requireReady(); return this.animations.zCutIn(side, id); }
+  zCutIn(side, id, options) { this.requireReady(); return this.animations.zCutIn(side, id, options); }
   playCommon(name, side, targetSide = side) { this.requireReady(); return this.animations.playCommon(name, side, targetSide); }
   statStage(side, stat, delta) { this.requireReady(); return statStage(this, side, stat, delta); }
   chooseAction(options) { this.requireReady(); return this.actions.choose(options); }
@@ -301,7 +313,7 @@ export class BattleScene extends Phaser.Scene {
 
   suspend() { this.audio?.suspend(); this.levels?.evolution.suspend(); this.effects?.releaseStats(); } // collapsing also counts as releasing a press
   resume() { this.audio?.resume(); this.levels?.evolution.resume(); }
-  cleanup() { this.stopTapBack?.(); this.levels?.destroy(); this.effects?.destroy(); this.party?.destroy(); this.actions?.destroy(); this.messages?.destroy(); this.audio?.destroy(); }
+  cleanup() { this.raidBox?.destroy(); this.raidBox = null; this.stopTapBack?.(); this.levels?.destroy(); this.effects?.destroy(); this.party?.destroy(); this.actions?.destroy(); this.messages?.destroy(); this.audio?.destroy(); }
 }
 
 export function footMask(scene, y) {

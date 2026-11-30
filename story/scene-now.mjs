@@ -1,4 +1,4 @@
-import { latestStatus } from './compat.mjs';
+import { latestScene } from './scene.mjs';
 import { battlesIn } from './blocks.mjs';
 import { rulesAt } from './setting-changes.mjs';
 import { readBattleAt } from './chat.mjs';
@@ -18,7 +18,7 @@ function latestBattle(chat) {
 }
 
 export function sceneNow(chat) {
-  const status = latestStatus(chat);
+  const status = latestScene(chat);
   const fromStatus = status?.place ?? null;
   const battle = fromStatus && status?.timeOfDay ? null : latestBattle(chat);
   return {

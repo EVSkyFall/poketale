@@ -8,7 +8,9 @@ import { norm } from './norm.mjs';
 
 const freeze = value => Object.freeze(value);
 
-export const BADGE_REGIONS = freeze(table.regions.map(region => freeze({ id: region.id, name: freeze([...region.name]) })));
+export const BADGE_REGIONS = freeze(table.regions.map(region => freeze({ id: region.id, name: freeze([...region.name]), ...(region.of ? { of: region.of } : {}),
+  ...(region.game ? { game: region.game } : {}) })));
+const REGION_OF = new Map(BADGE_REGIONS.map(region => [region.id, region.of ?? region.id]));
 
 export const BADGES = freeze(table.badges.map(badge => freeze({ ...badge, kind: badge.kind ?? 'gym', name: freeze([...badge.name]),
   leaders: freeze((badge.leaders ?? []).map(pair => freeze([...pair]))), place: badge.place ? freeze([...badge.place]) : null,
@@ -30,6 +32,17 @@ export function earnedBadges(state) {
 }
 
 export const badgeCount = state => earnedBadges(state).filter(id => !isChampion(BY_ID.get(id))).length;
+
+export const statusRegionOf = badge => REGION_OF.get(badge.region) ?? badge.region;
+
+export const badgeCountIn = (state, region) => earnedBadges(state).filter(id => { const badge = BY_ID.get(id); return !isChampion(badge) && statusRegionOf(badge) === region; }).length;
+
+export const inLeague = badge => Number.isInteger(badge?.slot);
+
+export function withLeague(state, leagueIds) {
+  const own = new Set([...leagueIds, ...earnedBadges(state).filter(id => !inLeague(BY_ID.get(id)))]);
+  return BADGES.filter(badge => own.has(badge.id)).map(badge => badge.id);
+}
 /** The earned list with one entry given (earned) or taken away */
 export function withBadge(state, id, earned) {
   const own = new Set(earnedBadges(state));
@@ -90,17 +103,48 @@ export function knownUnovaEra(chat, slots) {
 
 const shownIn = (region, era) => !era || !(region in ERA_ONLY) || region === era;
 
-export const shownRegions = era => BADGE_REGIONS.filter(region => shownIn(region.id, era));
+export const shownRegions = era => BADGE_REGIONS.filter(region => shownIn(region.id, era) && !region.game);
+
+export function setsReached(state, games = {}) {
+  const own = new Set(earnedBadges(state));
+  return BADGE_REGIONS.filter(set => set.game && games?.[set.of] === set.game)
+    .map(set => ({ set: set.id, of: set.of, badge: BADGES.filter(b => b.region === set.id && own.has(b.id)).at(-1) ?? null }));
+}
 
 const suffixOf = badge => WORDS.suffix[WORDS.rankSlots.includes(badge.slot) ? 'rank' : badge.kind];
+
+const SLOTTED = BADGES.filter(inLeague);
 const LOG_NAMES = new Map();
-for (const badge of BADGES) {
+for (const badge of SLOTTED) {
   const [ko, en, ja] = suffixOf(badge);
   for (const name of [badge.name[0] + ko, badge.name[1] + en, WORDS.ja[badge.slot] + ja]) {
     const key = compatFold(name);
     LOG_NAMES.set(key, [...new Set([...LOG_NAMES.get(key) ?? [], badge.slot])]);
   }
 }
+
+const BADGE_NAMES = new Map();
+const ownNames = badge => (inLeague(badge) ? [badge.name[0], badge.name[1], WORDS.ja[badge.slot]]
+  : [badge.name[0], badge.name[1], ...(WORDS.also[badge.id] ?? [])].flatMap(name => [name, ...WORDS.suffix[badge.kind].map(suffix => name + suffix)]));
+for (const badge of BADGES) {
+  for (const name of ownNames(badge).filter(Boolean)) {
+    const key = compatFold(name);
+    BADGE_NAMES.set(key, [...new Set([...BADGE_NAMES.get(key) ?? [], badge.id])]);
+  }
+}
+for (const [key, slots] of LOG_NAMES) if (!BADGE_NAMES.has(key)) BADGE_NAMES.set(key, BADGES.filter(badge => slots.includes(badge.slot)).map(badge => badge.id));
+
+export const badgesNamed = text => [...BADGE_NAMES.get(compatFold(text)) ?? []];
+
+export const badgeIn = (ids, region = null) => ids.find(id => statusRegionOf(BY_ID.get(id)) === region) ?? ids[0] ?? null;
+
+export const badgeSetOf = (region, game = null) => BADGE_REGIONS.find(set => set.of === region && game && set.game === game)?.id ?? region;
+
+export const badgesLeft = (state, region, game = null) => {
+  const own = new Set(earnedBadges(state)), set = badgeSetOf(region, game);
+  return BADGES.filter(badge => badge.region === set && !isChampion(badge) && !own.has(badge.id));
+};
+
 const LOG_HEAD = compatFold('Event Log');
 const TROPHY = '🏆';
 
@@ -115,14 +159,14 @@ function logNames(text) {
   return names;
 }
 
-export function leaguePlaces(league, chat) {
+export function leaguePlaces(league, chat, latest = index => latestStatus(chat, index)) {
   const places = new Map();
   (chat?.message ?? []).forEach((message, index) => {
     if (message?.role !== 'char') return;
     for (const name of logNames(message.data)) {
       const slots = (LOG_NAMES.get(name) ?? []).filter(slot => league.slots.has(slot) && league.slots.get(slot) !== PRE_STORY);
       if (!slots.length) continue;
-      const status = slots.length > 1 ? latestStatus(chat, index) : null;
+      const status = slots.length > 1 ? latest(index) : null;
       const slot = slots.find(at => status?.date?.startsWith(league.slots.get(at))) ?? slots.find(at => status?.region && status.region === STATUS_REGION.get(at))
         ?? slots[0];
       places.set(slot, index);
@@ -131,7 +175,7 @@ export function leaguePlaces(league, chat) {
   return places;
 }
 
-const STATUS_REGION = new Map(BADGES.map(badge => [badge.slot, badge.region === 'unova2' ? 'unova' : badge.region]));
+const STATUS_REGION = new Map(SLOTTED.map(badge => [badge.slot, statusRegionOf(badge)]));
 
 export const leagueAt = (league, places, index) => league.entries.filter(badge => !(places.get(badge.slot) > index)).map(badge => badge.id);
 
@@ -169,13 +213,14 @@ function namesLeader(leader, written) {
 
 export const leadsBattle = (badge, opponents = []) => !!badge && leadersOf(badge).some(leader => opponents.some(name => namesLeader(leader, name)));
 
-export function keepRecords(records, earned, { league = null, win = null, since = Infinity } = {}) {
+export function keepRecords(records, earned, { league = null, win = null, since = Infinity, storyDate = null } = {}) {
   const next = {};
   for (const id of earned) {
     if (records?.[id]) { next[id] = records[id]; continue; }
-    const date = league ? leagueDate(league, id) : null;
+    const leagued = league && inLeague(BY_ID.get(id));
+    const date = leagued ? leagueDate(league, id) : null;
     const battle = date !== PRE_STORY && win && win.index >= since && leadsBattle(BY_ID.get(id), win.opponents) ? win : null;
-    next[id] = { date: league ? date : battle?.date ?? null, ...(battle ? { party: battle.party } : {}) };
+    next[id] = { date: leagued ? date : battle?.date ?? storyDate ?? null, ...(battle ? { party: battle.party } : {}) };
   }
   return next;
 }

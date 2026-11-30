@@ -1,5 +1,4 @@
 import { toID } from '../engine/mon.mjs';
-import { ITEM_EFFECTS_READY } from './item-effects.mjs';
 import { isMachineId } from './machine-standards.mjs';
 
 export const CUSTOM_PREFIX = 'custom:';
@@ -8,9 +7,7 @@ export const DEFAULT_EMOJI = '📦';
 
 export const CUSTOM_EFFECTS = Object.freeze(['cheer', 'distract', 'taunt', 'food']);
 
-const EFFECT_ORDER = ITEM_EFFECTS_READY ? CUSTOM_EFFECTS : Object.freeze(['food', ...CUSTOM_EFFECTS.filter(effect => effect !== 'food')]);
-
-export const topEffect = (...effects) => EFFECT_ORDER.find(effect => effects.flat().includes(effect)) ?? null;
+export const topEffect = (...effects) => CUSTOM_EFFECTS.find(effect => effects.flat().includes(effect)) ?? null;
 /** An owner as stored: the text as written, trimmed ('' = none) */
 const ownerText = owner => (typeof owner === 'string' ? owner.trim() : '');
 

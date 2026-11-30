@@ -1,5 +1,5 @@
 // from pokerogue src/main.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/scene-base.ts @ 7d7da4a8 (AGPL-3.0-only)
 import Phaser from 'phaser';
 import { BattleScene } from './scene.js';
@@ -10,13 +10,13 @@ import { keyAction } from './ui/keys.js';
 import { showTrainer, hideInfo, pause } from './flow-extras.js';
 import { checkTheme } from './ui/theme.js';
 import { checkLang, DEFAULT_LANG } from '../director/lang.js'; // the frame's words and text images (view/words.js, view/assets.js langPath)
-import { prepareOutside, showSummary, startPartyScene, endPartyScene, chooseRememberMove, startAmie, startTraining } from './outside.js';
+import { prepareOutside, showSummary, startPartyScene, endPartyScene, chooseRememberMove, startAmie, startTraining, startFishing } from './outside.js';
 import { refitScale } from './refit.js';
-import { screenButtons } from './ui/tap-back.js'; // what the window's back button and page arrows can do now
+import { watchScreenButtons } from './ui/tap-back.js'; // what the window's back button and page arrows can do now
 import { GAME_SPEEDS, DEFAULT_SPEED } from './game-speed.js'; // game speed
 import { QUALITIES, DEFAULT_QUALITY, CANVAS_SIZE } from './quality.js'; // render quality
 import { SPRITE_STYLES, DEFAULT_SPRITE_STYLE } from './sprites/styles.js'; // which Pokemon pictures are tried first
-import { POSITIONS } from './positions.js';
+import { ALL_POSITIONS as POSITIONS } from './positions.js'; // with the 4-slot raid's player3 / player4
 import { rendererConfig } from './color-matrix.js'; // no preFX, our sprite color matrix pipeline
 
 export const PAD_KEYS = Object.freeze({ up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', a: 'z', b: 'x' });
@@ -92,12 +92,13 @@ export async function createBattleView(options) {
     });
   }
 
-  view.zCutIn = (side, moveId) => life.run(() => {
+  view.zCutIn = (side, moveId, options) => life.run(() => {
     if (!POSITIONS.includes(side)) throw new Error(`Invalid side: ${side}`);
-    return scene.zCutIn(side, moveId);
+    return scene.zCutIn(side, moveId, options);
   });
 
   view.prefetchCutIn = side => { if (!life.signal.aborted) scene.animations?.prefetchCutIn(side); };
+  view.prefetchMove = (moveId, side) => { if (!life.signal.aborted) void scene.animations?.prefetchMove(moveId, side); };
 
   view.warmUp = () => life.run(() => scene.warmUp());
 
@@ -120,6 +121,8 @@ export async function createBattleView(options) {
 
   view.encounter = (...args) => life.run(() => scene.encounter.encounter(...args));
   view.hideTrainer = () => life.run(() => scene.encounter.hideTrainer());
+  view.itemTrainerIn = () => life.run(() => scene.encounter.itemTrainerIn());
+  view.itemTrainerOut = () => life.run(() => scene.encounter.itemTrainerOut());
 
   view.swap = (a, b) => life.run(() => scene.swap(a, b));
 
@@ -134,6 +137,7 @@ export async function createBattleView(options) {
 
   view.fadeOutMusic = (duration = 500) => { if (!destroyed) scene.audio?.fadeOutBgm(duration); };
 
+  view.raidStatus = state => life.run(() => scene.raidStatus(state));
   view.restore = state => life.run(() => scene.restore(state));
   view.waitEnd = () => life.run(() => scene.waitEnd());
   view.showEnd = () => life.run(async () => scene.showEnd());
@@ -150,6 +154,8 @@ export async function createBattleView(options) {
 
   view.startTraining = options => life.run(() => startTraining(scene, options));
 
+  view.startFishing = options => life.run(() => startFishing(scene, options));
+
   view.pressKey = key => {
     const name = PAD_KEYS[key];
     if (!name) throw new TypeError(`Unknown pad key: ${key} (up down left right a b)`);
@@ -158,18 +164,7 @@ export async function createBattleView(options) {
     return true;
   };
 
-  const samePages = (a, b) => a === b || (!!a && !!b && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]));
-  view.watchButtons = fn => {
-    let last = null;
-    const check = () => {
-      if (destroyed) return;
-      const now = screenButtons(scene);
-      if (!last || now.back !== last.back || !samePages(now.pages, last.pages)) { last = now; fn(now); }
-    };
-    check();
-    scene.events.on('postupdate', check);
-    return () => scene.events?.off('postupdate', check);
-  };
+  view.watchButtons = fn => watchScreenButtons(scene, fn, () => destroyed);
 
   view.suspend = () => {
     if (destroyed || suspended) return;

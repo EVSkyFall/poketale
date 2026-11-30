@@ -19,11 +19,14 @@ import { chooseEnemyParts, hasEnemyItem } from '../engine/bag.mjs'; // boss heal
 import { formatRules } from '../engine/rules.mjs'; // Champions rules: no Key Stone asked (steps-mega.js specGimmicks)
 import { battleRuleGen } from '../engine/generation.mjs'; // the battle's rule generation (0.1.0 G2 - steps-mega.js specGimmicks)
 import { commitChoice } from '../ai/commit.js'; // AI state reflects only choices the engine accepted
-import { chooseDouble } from './double.js'; // commands with two of the player's Pokemon out
+import { chooseDouble } from './double.js';
+import { moveTargets } from './targets.js';
 
 export function partySlots(battle, names, lang, request, { trapped = false, reviving = false, options } = {}) {
   const side = battle.sides[0];
-  return request.side.pokemon.map((pokemon, i) => {
+
+  const mine = battle.storyRaid?.owners ? i => !side.pokemon[i]?.m?.partner : () => true;
+  return request.side.pokemon.flatMap((pokemon, i) => (mine(i) ? [{ pokemon, i }] : [])).map(({ pokemon, i }) => {
 
     const mon = monView(battle, names, pokemon.ident, pokemon.details, pokemon.condition, side.pokemon[i]?.maxhp);
     const slot = { ...mon, active: !!pokemon.active, fainted: / fnt$/.test(pokemon.condition) };
@@ -33,17 +36,41 @@ export function partySlots(battle, names, lang, request, { trapped = false, revi
     if (reviving) { if (!slot.fainted) slot.blocked = text('party-ui-handler.hasEnergy', { pokemonName: mon.name }, lang); }
     else if (slot.fainted) slot.blocked = text('party-ui-handler.noEnergy', { pokemonName: mon.name }, lang);
     else if (trapped && !slot.active) slot.blocked = text('battle.noEscapeSwitch', {}, lang);
+    if (battle.storyRaid?.owners) slot.index = i;
     return slot;
   });
 }
 
 function partnerParty(battle, names) {
-  const side = battle.sides[0].allySide;
+
+  const raid = !!battle.storyRaid?.owners, side = raid ? battle.sides[0] : battle.sides[0].allySide;
   if (!side?.pokemon.some(p => p.m.partner)) return null;
-  const party = side.getRequestData().pokemon.slice(0, 6).map((pokemon, i) => ({
+  const all = side.getRequestData().pokemon.map((pokemon, i) => ({ pokemon, i }));
+  const party = list => list.slice(0, 6).map(({ pokemon, i }) => ({
     ...monView(battle, names, pokemon.ident, pokemon.details, pokemon.condition, side.pokemon[i]?.maxhp),
     active: !!pokemon.active, fainted: / fnt$/.test(pokemon.condition) }));
-  return { name: side.name, party };
+  if (!raid) return { name: side.name, party: party(all) };
+  const pages = [...new Set(battle.storyRaid.owners.filter(Boolean))]
+    .map(name => ({ name, party: party(all.filter(({ i }) => side.pokemon[i]?.m?.partner === name)) })).filter(page => page.party.length);
+  return pages.length ? pages : null;
+}
+
+async function partnerPart(battle, enemyAI, request, i, memo) {
+  if (request.forceSwitch) return 'switch';
+  if (!memo.parts) {
+    let choice = '';
+    try { choice = await enemyAI(battle, 'p1'); } catch { choice = ''; }
+    memo.parts = typeof choice === 'string' ? choice.split(',').map(part => part.trim()) : [];
+  }
+  const part = (memo.parts[i] ?? '').replace(/ (dynamax|mega|megax|megay|ultra|zmove|terastallize)$/, '');
+  if (/^move \d+( -?\d+)?$/.test(part)) return part;
+  const pokemon = battle.sides[0].active[i], active = request.active?.[i];
+  if (!pokemon || pokemon.fainted || !active) return 'pass';
+  const slot = active.moves.findIndex(option => !option.disabled && (option.pp ?? 1) > 0);
+  const option = active.moves[Math.max(0, slot)];
+  const where = moveTargets(battle, pokemon, option.target ?? battle.dex.moves.get(option.id).target);
+  const foe = where.targets.find(t => !t.ally) ?? where.targets[0];
+  return `move ${Math.max(0, slot) + 1}${where.choose && foe ? ` ${foe.loc}` : ''}`;
 }
 
 export { isReviving };
@@ -54,7 +81,7 @@ function switchChoice(choice, party, { reviving = false } = {}) {
     || (reviving ? !slot.fainted : slot.active || slot.fainted)) {
     throw new Error('Invalid player choice');
   }
-  return `switch ${choice.slot + 1}`;
+  return `switch ${(slot.index ?? choice.slot) + 1}`;
 }
 
 const DENIED = {
@@ -84,7 +111,7 @@ export function hiddenTrapText(battle, names, lang = DEFAULT_LANG, wild = false)
   const trapper = battle.sides[1].active.find(foe => foe && !foe.fainted && foe.hp && battle.dex.abilities.get(foe.ability).onFoeTrapPokemon
     && foe.hasAbility(foe.ability));
   if (!trapper) return text('battle.noEscapeSwitch', {}, lang);
-  const name = nameWithAffix(lang, wild)(pokemonName(names, trapper), 'enemy');
+  const name = nameWithAffix(lang, wild, !!battle.storyRaid)(pokemonName(names, trapper), 'enemy');
   return effectText('ability-trigger.arenaTrap', { pokemonNameWithAffix: name, pokemonName: name, abilityName: names.ability(trapper.ability) }, lang);
 }
 
@@ -133,7 +160,7 @@ export function buildEngine(sim, spec, options, names, lang) {
   try {
     const wild = isWild(spec);
 
-    const bag = createBag({ sim, battle, names, spec: spec.bag, wild, lang });
+    const bag = spec.raid ? null : createBag({ sim, battle, names, spec: spec.bag, wild, lang });
     // Command menu "Run" (engine/run.mjs). In a trainer battle, a forfeit confirmation
     const run = createRun({ sim, battle, names, wild, lang });
     return { battle, wild, bag, run };
@@ -208,7 +235,8 @@ function filledSpec(battle, spec) {
     const engine = battle.sides.filter(side => side.n % 2 === half).flatMap(side => side.pokemon)
       .filter(p => (key === 'partner' ? !!p.m.partner : key === 'foePartner' ? !!p.m.trainer || (p.side.n === 3 && !p.m.split) : !p.m.partner && !p.m.trainer && (p.side.n < 2 || p.m.split)));
     const waiting = key === 'foePartner' ? battle.storyWaiting : null;
-    copy[key].team = copy[key].team.map((member, i) => {
+
+    for (const seat of Array.isArray(copy[key]) ? copy[key] : [copy[key]]) seat.team = seat.team.map((member, i) => {
       const pokemon = engine.find(p => p.m.uid === member.uid);
       if (!pokemon && !waiting) return member;
 
@@ -292,12 +320,16 @@ export async function runBattle({ sim, spec, options = {}, view, names, lang = D
 
     const moveInfo = (moveId, user, target, as = false) => moveMenuInfo(battle, moveId, user, target,
       { sim, abilityShown: uid => step.abilityShown(uid), z: as === true || as === 'z', max: as === 'max' });
+    // a raid partner's AI parts: once per request
+    let memo = { request: null };
+    const turnMemo = request => (memo.request === request ? memo : (memo = { request }));
     async function choosePlayer(request) {
 
       if (battle.activePerHalf > 1) {
         return chooseDouble({ battle, view, names, lang, run, bag, gimmicks, switchChoice, moveDeniedText, moveInfo,
           partySlots: (req, extra) => partySlots(battle, names, lang, req, { ...extra, options: battleOptions }),
-          partner: () => partnerParty(battle, names) }, request);
+          partner: () => partnerParty(battle, names),
+          ...(battle.storyRaid?.owners ? { ownerAt: i => battle.storyRaid.owners[i] ?? null, partnerPart: (req, i) => partnerPart(battle, enemyAI, req, i, turnMemo(req)) } : {}) }, request);
       }
       if (request.forceSwitch) {
 
@@ -431,7 +463,7 @@ export async function runBattle({ sim, spec, options = {}, view, names, lang = D
           await view.message(moveDeniedText(battle, names, blocked.option, lang, battle.sides[0].active[blocked.i]), { wait: true });
           continue;
         }
-        throw new Error(`Engine rejected player choice: ${playerChoice}`);
+        throw new Error(`Engine rejected player choice: ${playerChoice} (${battle.sides[0].choice.error})`);
       }
 
       if (playerChoice) commitChoice(battle, 'p1', playerChoice);

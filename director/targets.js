@@ -6,8 +6,14 @@ const SPREAD = new Set(['allAdjacentFoes', 'allAdjacent', 'all', 'allySide', 'fo
 
 export function moveTargets(battle, user, targetType) {
   const standing = loc => { const p = user.getAtLoc(loc); return p && !p.fainted ? p : null; };
+
+  const half = side => side.active.length + (side.allySide?.active.length ?? 0);
+  const allies = half(user.side), foes = half(user.side.foe);
   const locs = [];
-  for (let i = 1; i <= battle.activePerHalf; i++) locs.push(i, -i);
+  for (let i = 1; i <= Math.max(allies, foes); i++) {
+    if (i <= foes) locs.push(i);
+    if (i <= allies) locs.push(-i);
+  }
   const target = loc => ({ loc, position: positionOfMon(user.getAtLoc(loc)), ally: loc < 0 });
   if (CHOSEN.has(targetType)) {
 

@@ -18,4 +18,4 @@ export const sameNickname = (name, { nickname = '', shown }) => name === nicknam
 
 export const PLAYER_NAME = 'Player';
 
-export const FORGE_KINDS = ['wild', 'trainer'];
+export const FORGE_KINDS = ['trainer', 'double'];

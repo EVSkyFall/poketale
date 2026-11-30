@@ -12,7 +12,7 @@ import { BASE_TEXT, z } from './panel-zoom.mjs';
 import { screenCss, screenHtml, screenSheets } from './panel-screens-html.mjs';
 import { ringSvg, RING_ICON, RING_COLOR } from './gauge-ring.mjs';
 import { ENJOY_MAX } from './amie.mjs';
-import { discMarkSvg } from './disc-mark.mjs';
+import { discMarkSvg, toolMarkSvg } from './disc-mark.mjs';
 import { SHORTCUT_ART, shortcutArt } from './panel-art.mjs';
 import { PICKS, TALE_ROWS } from './panel.mjs';
 
@@ -23,7 +23,7 @@ const directPicture = slot => slot.url ?? panelSpriteUrl(slot.spriteId, slot.shi
 
 const monImg = src => `<img${src === null ? '' : ` src="${esc(src)}"`} alt="" loading="lazy">`;
 
-const PR_BASE = 'https://raw.githubusercontent.com/pagefaultgames/pokerogue-assets/37789817134f881da0a038af21991ccc93a66372/';
+export const PR_BASE = 'https://raw.githubusercontent.com/pagefaultgames/pokerogue-assets/37789817134f881da0a038af21991ccc93a66372/';
 export const PR_ITEMS = `${PR_BASE}images/items.png`;
 
 // -- Icons (hand-drawn SVG) ---------------------------------
@@ -392,7 +392,10 @@ const CSS = [
   `${C}-itn{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}`,
   `${C}-itc{flex:none;margin-left:auto;font-size:${z(12)};color:#3d5a70;}`,
 
-  `${C}-itg{flex:0 1 auto;min-width:0;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 5px;border:1px solid #d3e0ea;border-radius:6px;background:#f2f6f9;color:#6a8193;font-size:${z(10)};line-height:1.55;}`,
+  `${C}-ito{color:#5d7486;}`,
+  `${C}-itpn{flex:0 1 auto;min-width:0;margin-left:-3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#5d7486;font-size:${z(12)};}`,
+  `${C}-itpic{flex:none;display:block;width:22px;height:22px;margin-left:-2px;border:1.5px solid #8fb0c8;border-radius:50%;background:#dbe8f2;overflow:hidden;}`,
+  `${C}-itpic img{display:block;width:100%;height:100%;object-fit:contain;image-rendering:pixelated;transform:scale(1.45);transform-origin:50% 62%;}`,
   `${C}-none{padding:16px 6px;text-align:center;color:#8193a1;font-size:${z(12.5)};}`,
 
   `${C}-hint{margin:0 2px 8px;font-size:${z(12)};color:#5d7486;}`,
@@ -574,7 +577,7 @@ export function renderPanel(model, { aux = null, picture = directPicture, shift 
   if (model.open && model.screen) {
 
     const fold = `<button type="button" class="${cls('x-risu-pkbp-fold', hit({ t: 'fold' }))}" aria-label="${t('panel.fold')}" title="${t('panel.fold')}">${ICON.fold}</button>`;
-    const { head, strip, body } = screenHtml(model.screen, lang, hit, { icon: ICON, img: slot => monImg(picture(slot)), gender: (g, name) => genderMark(g, lang, name), fold, statusMark: slot => statusMark(slot, lang), swipe });
+    const { head, strip, body } = screenHtml(model.screen, lang, hit, { icon: ICON, img: slot => monImg(picture(slot)), picture, gender: (g, name) => genderMark(g, lang, name), fold, statusMark: slot => statusMark(slot, lang), swipe });
     out.push(`<div class="x-risu-pkbp-board x-risu-pkbp-scr"><div class="x-risu-pkbp-hd" style="border-bottom-color:${TAB_COLOR[model.screen.tab]}">${head}</div>${strip}`
       + `<div class="x-risu-pkbp-bd">${body}</div>${model.window ? windowHtml(model.window, hit, lang) : ''}</div>`);
   } else if (model.open && model.pick) {
@@ -684,6 +687,8 @@ function partyHtml(model, hit, picture, rested) {
   const { lang } = model;
   const t = key => esc(say(lang, key));
   const pair = model.breeding;
+  // (in the order they are drawn: the hits' numbers follow the page)
+  const bring = model.offer?.button ? `<button type="button" class="x-risu-pkbp-bring ${hit({ t: 'offer' })}">${t('panel.offer.button')}</button>` : '';
   const band = pair && model.pairShown ? pairBand(model, pair, hit, picture) : '';
   const cells = model.party.map((slot, i) => {
     if (!slot) return `<div class="x-risu-pkbp-cell"><div class="x-risu-pkbp-empty">${t('panel.empty')}</div></div>`;
@@ -716,7 +721,6 @@ function partyHtml(model, hit, picture, rested) {
     return `<div class="x-risu-pkbp-cell">${slotHtml}${healed ? sparks() : ''}${mark}${badge()}</div>`;
   });
 
-  const bring = model.offer?.button ? `<button type="button" class="x-risu-pkbp-bring ${hit({ t: 'offer' })}">${t('panel.offer.button')}</button>` : '';
   return `${bring}${band}<div class="x-risu-pkbp-party">${cells.join('')}</div>`;
 }
 
@@ -871,10 +875,12 @@ function boxHtml(model, hit, picture, hover) {
 }
 
 export const discMark = (icon, cls) => (icon?.mark ? `<span class="${cls}" aria-hidden="true">${discMarkSvg(icon.mark)}</span>` : '');
+/** A taunt / distract item's corner mark, where a disc's goes */
+const toolMark = (icon, cls) => (icon?.tool ? `<span class="${cls}" aria-hidden="true">${toolMarkSvg(icon.tool)}</span>` : '');
 
 function iconHtml(icon, picture = directPicture) {
   if (icon?.url) return `<span class="x-risu-pkbp-ic"><span class="x-risu-pkbp-icpa">${monImg(picture({ url: icon.url }))}</span></span>`;
-  if (icon?.emoji) return `<span class="x-risu-pkbp-ic x-risu-pkbp-icem x-risu-pkbp-emo">${esc(icon.emoji)}</span>`;
+  if (icon?.emoji) return `<span class="x-risu-pkbp-ic x-risu-pkbp-icem x-risu-pkbp-emo">${esc(icon.emoji)}${toolMark(icon, 'x-risu-pkbp-icgen')}</span>`;
   if (icon?.sheet === 'pokerogue') {
     return `<span class="x-risu-pkbp-ic"><span class="x-risu-pkbp-icpr"><span style="left:${icon.ox}px;top:${icon.oy}px;width:${icon.w}px;height:${icon.h}px;background-position:-${icon.x}px -${icon.y}px"></span></span>${discMark(icon, 'x-risu-pkbp-icgen')}</span>`;
   }
@@ -891,8 +897,9 @@ function bagHtml(model, hit, picture = directPicture) {
     out.push(`<div class="x-risu-pkbp-grp">${esc(group.label)}</div>`);
     for (const item of group.items) {
       out.push(`<button type="button" class="x-risu-pkbp-it${model.picked === item.id ? ' x-risu-pkbp-picked' : ''} ${hit({ t: 'item', item: item.id })}">`
-        + `${iconHtml(item.icon, picture)}<span class="x-risu-pkbp-itn">${esc(item.name)}</span>`
-        + (item.tag ? `<span class="x-risu-pkbp-itg">${esc(item.tag)}</span>` : '')
+        + `${iconHtml(item.icon, picture)}<span class="x-risu-pkbp-itn">${esc(item.name)}${item.owner ? `<span class="x-risu-pkbp-ito">(${esc(item.owner)})</span>` : ''}</span>`
+        + (item.portrait ? `<span class="x-risu-pkbp-itpic">${monImg(picture(item.portrait))}</span>` : '')
+        + (item.portrait?.name ? `<span class="x-risu-pkbp-itpn">${esc(item.portrait.name)}</span>` : '')
         + `<span class="x-risu-pkbp-itc">×${item.count}</span></button>`);
     }
   }

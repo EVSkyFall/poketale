@@ -12,12 +12,15 @@ import { natureName, statName, moneyAmount } from '../../story/diary.mjs';
 import { editMon, setAction, setBag, refillMon, draftProblems, draftPartyCount, bagDraft, canTake, DEBUG_FIELDS, typedRange, mainlineBreaks } from '../../story/import.mjs';
 import { EGG_SPRITE } from '../../engine/breeding.mjs';
 import { isCustomItem, customText, DEFAULT_EMOJI, CUSTOM_EFFECTS, ownerName } from '../../story/custom-items.mjs';
-import { ITEM_EFFECTS_READY } from '../../story/item-effects.mjs';
 import { learnableTms } from '../../story/item-info.mjs';
+import { DEFAULT_STANDARD, discDigits } from '../../story/machine-standards.mjs';
 import { expShareHeldIn } from '../../story/battle-rule.mjs';
 import { STATS, MAX_LEVEL, MAX_MOVES, MAX_IV, PARTY_MAX, STATUS_IDS, displayName, toID, spriteIdOf } from '../../engine/mon.mjs';
 import { EV_STAT_MAX, EV_TOTAL_MAX } from '../../engine/rules.mjs';
+import { DEBUG_STAT_MAX } from '../../story/rules.mjs';
 import { FRIENDSHIP_MAX } from '../../engine/friendship.mjs';
+import { BALLS } from '../../engine/capture.mjs';
+import { usable, usableItem } from '../../engine/usable.mjs';
 import storyNames from '../../data/story-names.json' with { type: 'json' };
 import itemTable from '../../data/names/items.json' with { type: 'json' };
 import { pushBack } from './contextmenu.js'; // right click = Escape
@@ -31,8 +34,8 @@ const GROUPS = [
   { id: 'basic', fields: ['species', 'name', 'level', 'friendship', 'eggCycles'] },
   { id: 'battle', fields: ['nature', 'ability', 'moves', 'item'], details: true },
   { id: 'now', fields: ['hpPercent', 'status'], details: true },
-  { id: 'look', fields: ['gender', 'shiny', 'evolveLocked'], details: true },
-  { id: 'advanced', fields: ['ivs', 'evs', 'teraType'], details: true },
+  { id: 'look', fields: ['gender', 'shiny', 'ball', 'evolveLocked'], details: true },
+  { id: 'advanced', fields: ['ivs', 'evs', 'points', 'teraType'], details: true },
 ];
 export const FIELD_GROUPS = perLang(t => Object.freeze(GROUPS.map(g => Object.freeze({ ...g, label: t(`import.group.${g.id}`) }))));
 
@@ -45,6 +48,8 @@ const ROW_SHORT = perLang(t => Object.fromEntries(ROW_FIELDS.map(f => [f, t(`imp
 const NICKNAME_MAX = 20;
 const NEW_ITEM_MAX = 40;
 const BAG_COUNT_MAX = 999;
+
+const TOOL_EFFECTS_SET = new Set(['cheer', 'taunt', 'distract']);
 export const STATUS_CHOICES = perLang(t => Object.freeze([['', t('import.none')], ...[...STATUS_IDS].filter(Boolean).map(id => [id, t(`import.status.${id}`)])]));
 const SHINY_CHOICES = perLang(t => Object.freeze([[false, t('import.no')], [true, t('import.yes')]]));
 const TYPE_KO = Object.fromEntries(Object.entries(storyNames.types).filter(([k]) => /[가-힣]/.test(k)).map(([ko, en]) => [en, ko]));
@@ -79,7 +84,6 @@ function pickList(entries, fallback) {
 const norm = text => String(text ?? '').normalize('NFC').trim().toLowerCase();
 
 const squash = text => norm(text).replace(/\s+/g, '');
-const available = entry => entry.exists && (!entry.isNonstandard || entry.isNonstandard === 'Past');
 const cache = new WeakMap();
 
 export function choicesFor(sim, lang, gen = null) {
@@ -90,26 +94,28 @@ export function choicesFor(sim, lang, gen = null) {
   let lists = byLang.get(key);
   if (lists) return lists;
   const t = sayer(lang), n = screenNames(sim, lang);
-  const species = Dex.species.all().filter(s => available(s) && s.num > 0 && !s.battleOnly && !/Gmax|Totem/.test(s.forme));
+  const species = Dex.species.all().filter(s => usable(s) && s.num > 0 && !s.battleOnly && !/Gmax|Totem/.test(s.forme));
 
   const items = Object.keys(itemTable).map(id => ({ id, engine: Dex.items.get(id) }));
+  const ours = ({ engine }) => usableItem(engine);
   const english = ({ id, engine }) => (engine.exists ? engine.name : itemTable[id].en ?? id);
   const speciesOf = text => { const s = Dex.species.get(String(text ?? '')); return s.exists && species.includes(s) ? s.name : null; };
   const stat = s => statName(s, lang);
   lists = {
     species: pickList(species.map(s => ({ key: s.name, label: n.species(s.id), hint: s.name })), speciesOf),
     // Hidden Power's typed variants share the id 'hiddenpower' - one entry per id
-    moves: pickList(Dex.moves.all().filter((m, i, all) => available(m) && !m.isZ && !m.isMax && all.findIndex(o => o.id === m.id) === i)
+    moves: pickList(Dex.moves.all().filter((m, i, all) => usable(m) && !m.isZ && !m.isMax && all.findIndex(o => o.id === m.id) === i)
       .map(m => ({ key: m.id, label: n.moves(m.id), hint: m.name }))),
 
-    items: pickList(items.filter(item => (!item.engine.exists || available(item.engine)) && canHold(item.id, sim, null, gen))
-      .map(item => ({ key: item.id, label: n.item(item.id), hint: english(item) }))),
-    bag: pickList(items.map(item => ({ key: item.id, label: n.bagItem(item.id), hint: english(item) }))),
-    abilities: pickList(Dex.abilities.all().filter(a => available(a) && a.id !== 'noability').map(a => ({ key: a.name, label: n.abilities(a.name), hint: a.name }))),
+    items: pickList(items.filter(item => canHold(item.id, sim, null, gen)).map(item => ({ key: item.id, label: n.item(item.id), hint: english(item) }))),
+
+    bag: pickList(items.filter(ours).map(item => ({ key: item.id, label: n.bagItem(item.id), hint: english(item) }))),
+    abilities: pickList(Dex.abilities.all().filter(a => usable(a) && a.id !== 'noability').map(a => ({ key: a.name, label: n.abilities(a.name), hint: a.name }))),
     natures: Dex.natures.all().map(nt => [nt.name, nt.plus ? t('import.natureStats', { nature: n.nature(nt.name), plus: stat(nt.plus), minus: stat(nt.minus) })
       : t('import.natureNeutral', { nature: n.nature(nt.name) })])
       .sort((a, b) => a[1].localeCompare(b[1], lang)),
-    types: Dex.types.all().filter(type => available(type)).map(type => [type.name, typeName(type.name, lang)]),
+    types: Dex.types.all().filter(type => usable(type)).map(type => [type.name, typeName(type.name, lang)]),
+    balls: Object.keys(BALLS).map(id => [id, n.bagItem(id)]),
   };
   byLang.set(key, lists);
   return lists;
@@ -140,7 +146,7 @@ export function matchesQuery(entry, query) {
   return [...initials].every(isChoseong) && choseongOf(squash(entry.label)).includes(initials);
 }
 
-export function moveGroups(sim, levelUp, speciesName, taken, lang) {
+export function moveGroups(sim, levelUp, speciesName, taken, lang, std = null) {
   const t = sayer(lang);
   const lists = choicesFor(sim, lang);
   const species = sim.Dex.species.get(speciesName);
@@ -149,7 +155,9 @@ export function moveGroups(sim, levelUp, speciesName, taken, lang) {
   const first = new Map();
   for (const [level, move] of table) if (!first.has(move) || level < first.get(move)) first.set(move, level);
   const byLevel = [...first].sort((a, b) => a[1] - b[1]).map(([move, level]) => entry(move, level === 0 ? t('import.onEvolve') : `Lv${level}`));
-  const tms = species.exists ? learnableTms(sim, species.name).filter(tm => !first.has(tm.move)).map(tm => entry(tm.move, t('import.tmNumber', { n: String(tm.n).padStart(3, '0') }))) : [];
+  // Numbered as the disc names are (discDigits)
+  const disc = std ?? DEFAULT_STANDARD;
+  const tms = species.exists ? learnableTms(sim, species.name, disc).filter(tm => !first.has(tm.move)).map(tm => entry(tm.move, t('import.tmNumber', { n: String(tm.n).padStart(discDigits(disc), '0') }))) : [];
   const known = new Set([...first.keys(), ...tms.map(e => e.key)]);
   const rest = lists.moves.options.filter(o => !known.has(o.key)).map(o => entry(o.key, ''));
   return [
@@ -272,6 +280,7 @@ const CSS = `
     background:transparent; color:#fff; cursor:pointer; }
   .pkb-import .hd button svg { width:12px; height:12px; }
   .pkb-import .hd .back[hidden] { display:none; }
+  .pkb-import .hd button.hd-act { width:auto; padding:0 10px; font-size:12.5px; white-space:nowrap; }
   .pkb-import .body { flex:1; min-height:0; overflow:auto; padding:10px 12px 14px; }
   .pkb-import .intro { margin:0 0 8px; font-size:13px; color:#3b5a73; white-space:pre-line; }
   ${noteRule('.pkb-import .warn', 'info')}
@@ -451,7 +460,7 @@ function fromBadge(from, lang, text = FROM_LABEL(lang)[from], mode = 'import') {
 }
 
 export function mountImportScreen({ parent = document.body, mode: firstMode = 'import', draft: given = null, state = null, ctx, seed = () => [1, 2, 3, 4], lang, money = null,
-  readAi = null, manual = null, onApply = async () => {}, onClose = () => {}, gen = null }) {
+  readAi = null, manual = null, onApply = async () => {}, onClose = () => {}, gen = null, machineStandard = null }) {
   loadFont(SHEET_FONT).catch(error => console.warn('[poke-battle] 가져오기 화면 글꼴을 올리지 못함 — 대체 글꼴로', error));
   const { sim } = ctx;
   const t = sayer(lang);
@@ -466,9 +475,9 @@ export function mountImportScreen({ parent = document.body, mode: firstMode = 'i
   const one = mode === 'create' || mode === 'edit'; // the one-Pokemon editor (no list)
   const id = `pkb-imp-${++seq}`;
 
-  let wanted = { item: null, name: '', emoji: DEFAULT_EMOJI, add: 1, isNew: false, effect: undefined, owner: undefined };
+  let wanted = { item: null, name: '', emoji: '', add: 1, isNew: false, effect: undefined, owner: undefined, ownerMon: undefined };
   const fromPick = () => bagDraft(state, { ...(wanted.isNew ? { name: wanted.name, emoji: wanted.emoji } : { item: wanted.item }), add: wanted.add,
-    effect: wanted.effect, owner: wanted.owner });
+    effect: wanted.effect, owner: wanted.owner, ownerMon: wanted.ownerMon });
   let start = mode === 'bag' ? fromPick() : mode === 'aiAsk' ? manual : given;
   let draft = start, busy = false, failure = '', picker = null, details = false, reading = false;
   let view = one ? start.mons[0].key : null; // the one-Pokemon modes have no list: always their one Pokemon
@@ -490,7 +499,7 @@ export function mountImportScreen({ parent = document.body, mode: firstMode = 'i
   const change = next => { draft = next; failure = ''; draw(); };
   const edit = (key, field, value) => change(editMon(draft, key, field, value, ctx));
 
-  function openPicker({ title, groups, value = '', none = null, searchHint = '', empty = null, pick }) {
+  function openPicker({ title, groups, value = '', none = null, searchHint = '', empty = null, pick, action = null }) {
     closePicker();
     const input = el('input', { type: 'search', placeholder: t('import.search'), autocomplete: 'off', enterKeyHint: 'search' });
     input.setAttribute('aria-label', t('import.searchOf', { title }));
@@ -498,7 +507,9 @@ export function mountImportScreen({ parent = document.body, mode: firstMode = 'i
     const close = el('button', { type: 'button', innerHTML: BACK });
     close.setAttribute('aria-label', t('import.pickBack')); close.title = t('import.back');
     close.onclick = closePicker;
-    picker = el('div', { className: 'pick' }, el('div', { className: 'hd' }, close, el('b', { textContent: title })), el('div', { className: 'search' }, input), items);
+    const act = action ? el('button', { type: 'button', className: 'btn hd-act', textContent: action.label }) : null;
+    if (act) act.onclick = () => { closePicker(); action.run(); };
+    picker = el('div', { className: 'pick' }, el('div', { className: 'hd' }, close, el('b', { textContent: title }), act), el('div', { className: 'search' }, input), items);
     picker.setAttribute('role', 'dialog'); picker.setAttribute('aria-label', title);
     const entryButton = e => {
       const b = el('button', { type: 'button', className: 'it', disabled: !!e.disabled },
@@ -658,7 +669,7 @@ export function mountImportScreen({ parent = document.body, mode: firstMode = 'i
     el('span', { className: 'lab' }, el('span', { textContent: fieldLabel[field] }), fieldBadge(m, field)),
     el('span', { className: 'ctl' }, control, note));
   function statInputs(m, field, max) {
-    const values = m.set[field] ?? {};
+    const values = (field === 'points' ? m.points : m.set[field]) ?? {};
     const grid = el('div', { className: 'stats' });
     for (const stat of STATS) {
       grid.append(el('label', {}, statName(stat, lang), numberInput(values[stat], { min: 0, max, label: `${fieldLabel[field]} ${statName(stat, lang)}`,
@@ -675,7 +686,7 @@ export function mountImportScreen({ parent = document.body, mode: firstMode = 'i
       const put = value => { const next = [...moves]; next[i] = value; edit(m.key, 'moves', [...new Set(next.filter(Boolean))]); };
       grid.append(pickButton(move ? lists.moves.label(move) : '', { label: t('import.move', { n: i + 1 }), placeholder: t('import.moveEmpty', { n: i + 1 }), open: () => openPicker({
         title: t('import.pickMove', { n: i + 1 }), value: move, none: move ? t('import.emptySlot') : null, searchHint: t('import.otherMoves'),
-        groups: moveGroups(sim, ctx.levelUp, m.set.species, moves.filter((_, j) => j !== i), lang), pick: put,
+        groups: moveGroups(sim, ctx.levelUp, m.set.species, moves.filter((_, j) => j !== i), lang, machineStandard), pick: put,
       }) }));
     }
     return grid;
@@ -723,8 +734,10 @@ export function mountImportScreen({ parent = document.body, mode: firstMode = 'i
       gender: () => choices(genderChoices(sim, s.species, lang), s.gender ?? '', fieldLabel.gender, v => edit(m.key, 'gender', v)),
       shiny: () => choices(SHINY_CHOICES(lang), !!s.shiny, fieldLabel.shiny, v => edit(m.key, 'shiny', v)),
       evolveLocked: () => choices(SHINY_CHOICES(lang), !!m.evolveLocked, fieldLabel.evolveLocked, v => edit(m.key, 'evolveLocked', v)),
+      ball: () => select(lists.balls, m.ball, fieldLabel.ball, v => edit(m.key, 'ball', v)),
       ivs: () => statInputs(m, 'ivs', range.iv),
       evs: () => statInputs(m, 'evs', range.ev),
+      points: () => statInputs(m, 'points', DEBUG_STAT_MAX),
       teraType: () => select([...(s.teraType ? [] : [['', t('import.notChosen')]]), ...lists.types.filter(([t]) => t !== 'Stellar' || s.teraType === 'Stellar')], s.teraType ?? '',
         fieldLabel.teraType, v => edit(m.key, 'teraType', v)),
     };
@@ -765,60 +778,84 @@ export function mountImportScreen({ parent = document.body, mode: firstMode = 'i
   }
 
   // ----- bag mode -----
+
   const setPick = patch => { wanted = { ...wanted, ...patch }; draft = fromPick(); failure = ''; draw(); };
 
   const openBagPicker = () => openPicker({
     title: t('import.pickBagItem'), value: wanted.isNew ? '' : wanted.item ?? '', groups: bagGroups(sim, state, lang),
     empty: q => {
       const add = el('button', { type: 'button', className: 'btn', textContent: t('import.asNew') });
-      add.onclick = () => { closePicker(); setPick({ isNew: true, item: null, name: q.trim(), effect: undefined, owner: undefined }); body.querySelector('.new-name')?.focus(); };
+      add.onclick = () => { closePicker(); setPick({ isNew: true, item: null, name: q.trim(), effect: undefined, owner: undefined, ownerMon: undefined }); body.querySelector('.new-name')?.focus(); };
       return el('div', { className: 'new' }, el('p', { textContent: t('import.notGameItem', { name: q.trim() }) }), add);
     },
-    pick: item => setPick({ isNew: false, item, effect: undefined, owner: undefined }),
+    pick: item => setPick({ isNew: false, item, effect: undefined, owner: undefined, ownerMon: undefined }),
+    action: { label: t('import.kindCustomAdd'), run: () => { setPick({ isNew: true, item: null, effect: wanted.effect ?? null, owner: undefined, ownerMon: undefined }); body.querySelector('.emoji-in')?.focus(); } },
   });
 
+  const EFFECTS = () => [null, 'food', 'cheer', 'taunt', 'distract'];
   function effectChoice(info) {
-    const group = `${id}-effect`;
+    const now = info.effect ?? null;
+    return choices(EFFECTS().map(effect => [effect ?? '', t(effect ? `import.tag.${effect}` : 'import.none')]), now ?? '', t('import.effect'),
+      v => {
+        const effect = v || null;
+        if (effect === now) return;
 
-    const now = ITEM_EFFECTS_READY || info.effect === 'food' ? info.effect ?? null : null;
-    return el('span', { className: 'tags' }, [null, ...(ITEM_EFFECTS_READY ? CUSTOM_EFFECTS : ['food'])].map(effect => {
-      const box = el('input', { type: 'radio', name: group, checked: now === effect });
-      box.onchange = () => { if (box.checked) setPick({ effect }); };
-      return el('label', { className: 'tag' }, box, el('span', { textContent: t(effect ? `import.tag.${effect}` : 'import.none') }));
-    }));
+        setPick({ effect, ownerMon: undefined, ...(TOOL_EFFECTS_SET.has(effect) ? {} : { owner: '' }) });
+      });
   }
 
-  function ownerInput(id) {
-    const shown = ownerName({ ...state, customItems: draft.customItems }, id, species => namesFor(lang, sim).species(toID(species)));
-    const input = el('input', { type: 'text', className: 'owner-in', value: shown, maxLength: NEW_ITEM_MAX });
-    input.setAttribute('aria-label', t('import.owner'));
-    input.onchange = () => setPick({ owner: input.value.trim() });
+  const myMons = () => [...state?.party ?? [], ...state?.box ?? []].filter(mon => !mon.egg && mon.set?.species);
+  const monName = mon => mon.set.name || namesFor(lang, sim).species(toID(mon.set.species));
+  function targetInput(id, info) {
+    if (info.effect === 'cheer') {
+      const mons = myMons(), named = id ? ownerName({ ...state, customItems: draft.customItems }, id) : wanted.owner ?? '';
+      const mine = uid => (mons.some(mon => mon.uid === uid) ? uid : null);
+      const bound = mine(info.ownerMon) ?? mine(wanted.ownerMon) ?? mons.find(mon => named && named === monName(mon))?.uid ?? '';
+
+      const list = [['', bound || !named ? t('import.targetPick') : named], ...mons.map(mon => [mon.uid, `${monName(mon)}${Number.isInteger(mon.set.level) ? ` · Lv${mon.set.level}` : ''}`])];
+      return select(list, bound, t('import.target'), uid => {
+        const mon = mons.find(m => m.uid === uid);
+        setPick({ owner: mon ? (mon.set.name || sim.Dex.species.get(mon.set.species).name) : bound ? '' : named, ownerMon: mon?.uid });
+      });
+    }
+    const shown = id ? ownerName({ ...state, customItems: draft.customItems }, id, species => namesFor(lang, sim).species(toID(species))) : wanted.owner ?? '';
+    const input = el('input', { type: 'text', className: 'owner-in', value: shown, maxLength: NEW_ITEM_MAX, placeholder: t('import.targetName') });
+    input.setAttribute('aria-label', t('import.target'));
+    input.onchange = () => setPick({ owner: input.value.trim(), ownerMon: undefined });
     return input;
   }
+
   function drawBag() {
     const chosen = draft.item;
     const label = !chosen ? '' : customText(draft, chosen) ?? itemLabelIn(state, chosen, sim, lang, { bag: true });
     const row = (name, control, note = null) => el('div', { className: 'f' }, el('span', { className: 'lab' }, el('span', { textContent: name })), el('span', { className: 'ctl' }, control, note));
-    const rows = [row(t('import.item'), pickButton(wanted.isNew ? '' : label, { label: t('import.itemToPut'), placeholder: t(wanted.isNew ? 'import.fromList' : 'import.pickAnItem'), open: openBagPicker }))];
+    const kind = choices([['list', t('import.kindList')], ['custom', t('import.kindCustom')]], wanted.isNew ? 'custom' : 'list', t('import.itemKind'), v => setPick(v === 'custom'
+      ? { isNew: true, item: null, name: wanted.name, emoji: wanted.emoji, effect: wanted.effect ?? null, owner: undefined, ownerMon: undefined }
+      : { isNew: false, effect: undefined, owner: undefined, ownerMon: undefined }));
+    const rows = [row(t('import.itemKind'), kind)];
+    if (!wanted.isNew) rows.push(row(t('import.item'), pickButton(label, { label: t('import.itemToPut'), placeholder: t('import.pickAnItem'), open: openBagPicker })));
+    const game = wanted.isNew && chosen && !draft.customItems[chosen];
     if (wanted.isNew) {
+      const emoji = el('input', { type: 'text', className: 'emo emoji-in', value: wanted.emoji, maxLength: 16, placeholder: DEFAULT_EMOJI });
+      emoji.setAttribute('aria-label', t('import.newPicture'));
+      emoji.onchange = () => setPick({ emoji: emoji.value.trim() });
       const name = el('input', { type: 'text', className: 'new-name', value: wanted.name, maxLength: NEW_ITEM_MAX, placeholder: t('import.newName') });
       name.setAttribute('aria-label', t('import.newName'));
       name.onchange = () => setPick({ name: name.value.trim() });
-      const emoji = el('input', { type: 'text', className: 'emo emoji-in', value: wanted.emoji, maxLength: 16 });
-      emoji.setAttribute('aria-label', t('import.newPicture'));
-      emoji.onchange = () => setPick({ emoji: emoji.value.trim() || DEFAULT_EMOJI });
-
-      const game = chosen && !draft.customItems[chosen];
-      rows.push(row(t('import.name'), name, el('span', { className: 'note', textContent: game ? t('import.asGameItem', { name: label }) : t('import.newItemNote') })),
-        row(t('import.picture'), emoji, el('span', { className: 'note', textContent: t('import.pictureNote') })));
+      rows.push(row(t('import.picture'), emoji, el('span', { className: 'note', textContent: t('import.pictureBlank', { emoji: DEFAULT_EMOJI }) })),
+        row(t('import.name'), name, game ? el('span', { className: 'note', textContent: t('import.asGameItem', { name: label }) }) : null));
     }
     const custom = chosen ? draft.customItems[chosen] : null;
-    if (custom) rows.push(row(t('import.effect'), effectChoice(custom), el('span', { className: 'note', textContent: t('import.effectNote') })));
 
-    if (custom && ITEM_EFFECTS_READY) rows.push(row(t('import.owner'), ownerInput(chosen), el('span', { className: 'note', textContent: t('import.ownerNote') })));
+    const info = custom ?? (wanted.isNew && !game ? { effect: wanted.effect ?? null } : null);
+    if (info) {
+      rows.push(row(t('import.effect'), effectChoice(info)));
+      if (TOOL_EFFECTS_SET.has(info.effect)) rows.push(row(t('import.target'), targetInput(custom ? chosen : null, info),
+        el('span', { className: 'note', textContent: t(`import.targetNote.${info.effect}`) })));
+    }
     rows.push(row(t('import.amount'), numberInput(wanted.add, { min: 1, max: BAG_COUNT_MAX, label: t('import.amountToPut'), pick: n => setPick({ add: n }) }),
       chosen ? el('span', { className: 'note', textContent: t('import.bagNow', { n: draft.base.bag[chosen] }) }) : null));
-    fillWith(body, el('p', { className: 'intro', textContent: t('import.bagIntroDebug') }),
+    fillWith(body, el('p', { className: 'intro', textContent: t(wanted.isNew ? 'import.bagIntroCustom' : 'import.bagIntroDebug') }),
       el('fieldset', {}, el('legend', { textContent: t('import.itemToPut') }), rows));
   }
 

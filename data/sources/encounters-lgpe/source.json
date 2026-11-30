@@ -1,0 +1,41 @@
+{
+  "game": "Let's Go, Pikachu! / Let's Go, Eevee! (story/machine-standards.mjs lgpe)",
+  "pkhex": {
+    "repository": "https://github.com/kwsch/PKHeX",
+    "commit": "6c9583883c7551ac74a4b74180cead249d4277b8",
+    "path": "PKHeX.Core/Resources",
+    "license": "GPL-3.0 (PKHeX 저장소) - 우리 AGPL-3.0 와 함께 쓸 수 있음. 게임에서 뽑은 만남 표·장소 이름 글만 쓰고 PKHeX 코드는 쓰지 않음 (풀기는 tools/build-encounters.mjs)"
+  },
+  "pokeapi": {
+    "repository": "https://github.com/PokeAPI/pokeapi",
+    "commit": "2bf639e5572812a67d2b94903fdcb9d095f5aeb2",
+    "path": "data/v2/csv",
+    "license": "BSD-3-Clause - data/sources/pokeapi/LICENSE.md"
+  },
+  "shared": "장소 이름 글이나 PokeAPI encounter_slots·location_areas·locations·encounter_condition_values·location_names.en 는 낚시 원본(data/sources/fishing, 같은 커밋)을 같이 씀",
+  "files": [
+    "encounters.lgpe.csv",
+    "encounter_condition_value_map.lgpe.csv",
+    "text_gg_00000_en.txt",
+    "text_gg_00000_ko.txt"
+  ],
+  "sha256": {
+    "encounters.lgpe.csv": "0740216776d7dacc2626f7f58723a72dc679405cc43008706bb1e747a2a5b7ba",
+    "encounter_condition_value_map.lgpe.csv": "ac4177510c7eed364e55ec727626aebf8c7165cbde314900acb92cdfa5a7ed37",
+    "text_gg_00000_en.txt": "36adcd9408610ebbae4feceed30947006b97cbf5762380fd46e92a6aab4f719a",
+    "text_gg_00000_ko.txt": "e24cec3e8d07c054afa8f6e8c085d83c6a5d9debe7004f3a3942474b157b39ec"
+  },
+  "derived": {
+    "encounters.lgpe.csv": {
+      "from": "encounters.csv",
+      "sha256_of_source": "93ba8853ac871719d230a6406c91f8418754fdc773f2f4b9f476007f743b4955",
+      "rule": "version_id 가 31·32 이고 encounter_slot 의 방법이 필드(overworld 38, overworld-water 39, overworld-flying 40, overworld-special 41, overworld-flying-special 42, overworld-water-special 43)인 줄만. 줄 내용은 그대로"
+    },
+    "encounter_condition_value_map.lgpe.csv": {
+      "from": "encounter_condition_value_map.csv",
+      "sha256_of_source": "e7e566eb07f53aab34065869a245359cc8c0313ca97872de5fd07d1867a46c7a",
+      "rule": "encounters.lgpe.csv 에 있는 encounter_id 의 줄만. 줄 내용은 그대로"
+    }
+  },
+  "normalization": "UTF-8, CRLF normalized to LF before hashing"
+}

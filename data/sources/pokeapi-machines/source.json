@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/PokeAPI/pokeapi",
+  "commit": "de6760be38b60a3024f1d9054330ff265f0dc619",
+  "files": [
+    "machines.csv"
+  ],
+  "sha256": {
+    "machines.csv": "de7e2b33eccc555372b646dfaebfd8274792f8e5a865f521108fc5d7621aa088"
+  },
+  "derived": {
+    "machines.csv": {
+      "from": "data/v2/csv/machines.csv",
+      "sha256_of_source": "fe70116e294ec7da7402bf94ffecf4e6ea8f9a28161839bd99db68c357c23e77",
+      "rule": "version_group_id 19·23·30 (MACHINE_STANDARDS source = pokeapi-machines) 행만. 행 내용은 그대로 (기술·도구 번호는 2bf639e5 의 move_names·item_names 에 모두 있음)"
+    }
+  },
+  "normalization": "UTF-8, CRLF normalized to LF before hashing",
+  "license": "PokeAPI data - see data/sources/pokeapi/LICENSE.md"
+}

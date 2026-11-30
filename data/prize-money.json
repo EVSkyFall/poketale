@@ -1,0 +1,24 @@
+{
+  "source": "Prize money by generation (a game key inside a generation: rs = Ruby / Sapphire / Emerald, frlg, xy, oras, sm, lgpe, swsh, bdsp - the first listed for the generation's other games). The trainer groups: a class without its own row (rank) is read by its words into six groups, each the values of its representative class (kid = Youngster, ordinary adult = Hiker, villain team = Grunt, skilled = Ace Trainer, rich = Gentleman, anything else = ordinary adult); a generation a row has no number for takes the nearest earlier generation's (no more research - the user). Gentleman is not in the research: 200 in every generation (the user's group value, the review queue's 부자 200)",
+  "startMoney": 0,
+  "classes": {
+    "champion": { "rank": true, "words": ["champion", "챔피언"], "base": { "1": 99, "2": 100, "3": { "rs": 200, "frlg": 100 }, "4": 200, "5": 200, "6": { "xy": 240, "oras": 200 }, "7": 240, "8": { "swsh": 240, "bdsp": 200 }, "9": 240 } },
+    "eliteFour": { "rank": true, "words": ["elite four", "elite 4", "사천왕"], "base": { "1": 99, "2": 100, "3": 100, "4": 120, "5": 120, "6": { "xy": 200, "oras": 160 }, "7": 200, "8": { "bdsp": 120 }, "9": 212 } },
+    "gymLeader": { "rank": true, "words": ["gym leader", "관장"], "base": { "1": 99, "2": 100, "3": 100, "4": 120, "5": 120, "6": { "xy": 160, "oras": 120 }, "7": { "lgpe": 160 }, "8": 160, "9": 180 } },
+    "rival": { "rank": true, "words": ["rival", "라이벌"], "same": "aceTrainer" },
+    "youngster": { "group": "kid", "words": ["youngster", "lass", "kid", "preschooler", "student", "school kid", "schoolkid", "bug catcher", "꼬마", "소년", "소녀", "짧은치마", "짧은 치마", "미니스커트", "유치원", "학생", "곤충채집"],
+      "base": { "1": 15, "2": 16, "3": 16, "4": 16, "5": 16, "6": 16, "7": { "sm": 16, "lgpe": 20 }, "8": 20 } },
+    "hiker": { "group": "adult", "words": ["hiker", "fisherman", "camper", "picnicker", "swimmer", "worker", "cyclist", "등산가", "등산객", "낚시꾼", "캠프", "수영", "일꾼", "사이클"],
+      "base": { "1": 35, "2": 32, "3": { "rs": 32, "frlg": 36 }, "4": 32, "5": 32, "6": 32, "7": { "sm": 32, "lgpe": 40 }, "8": 56 } },
+    "grunt": { "group": "villain", "words": ["grunt", "조무래기", "단원"], "base": { "1": 30, "2": 40, "3": { "rs": 40, "frlg": 32 }, "4": 40, "5": 40, "6": 40, "7": 40, "8": 40 } },
+    "aceTrainer": { "group": "skilled", "words": ["ace trainer", "cool trainer", "cooltrainer", "elite trainer", "veteran", "dragon tamer", "black belt", "엘리트", "베테랑", "에이스", "드래곤", "격투가"],
+      "base": { "1": 35, "2": 48, "3": { "rs": 48, "frlg": 36 }, "4": 60, "5": 60, "6": { "xy": 100, "oras": 60 }, "7": { "sm": 68, "lgpe": 100 } } },
+    "gentleman": { "group": "rich", "words": ["gentleman", "lady", "madame", "rich boy", "rich kid", "socialite", "신사", "아가씨", "마담", "도련님", "부호"], "base": { "1": 200 } }
+  },
+  "pool": { "fisherman": "hiker", "cyclist": "hiker" },
+  "teamWords": ["team"],
+  "teamEnd": "단",
+  "boss": "gymLeader",
+  "teams": "grunt",
+  "default": "hiker"
+}

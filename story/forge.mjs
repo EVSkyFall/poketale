@@ -1,11 +1,14 @@
-import { findBlocks, parseBattle, hashKey, messageId, stripForPrompt } from './blocks.mjs';
-import { BATTLE_BLOCK_PART, varTexts, trainerLore } from './lore.mjs';
+import { findBlocks, parseBattle, battlesIn, hashKey, messageId, stripForPrompt } from './blocks.mjs';
+import { battleBlockPart, varTexts, trainerLore, strengthLines, LEVEL_LINE, ORIGINAL_LINE } from './lore.mjs';
 import { dropOocs } from './chat.mjs';
 import { rulesAt } from './setting-changes.mjs';
 import { battlesOff } from './battles-off.mjs';
 import { PLAYER_NAME } from './rules.mjs';
 import { sceneLines } from './ai-names.mjs';
 import { withoutPictures } from './asset-maid.mjs';
+import { personalName } from './named.mjs';
+import { norm } from './norm.mjs';
+import { otherBotChat } from './compat.mjs';
 
 export const FORGE_MODE = 'otherAx';
 
@@ -18,10 +21,43 @@ export const SCENE_SIZE = 3;
 export const FORGE_INTRO = `You write Battle Blocks for a Pokémon story. Write no story text.
 Choose an opponent and levels that fit the scene and {{user}}'s party. Named characters keep their usual strength.`;
 
+const [FORGE_HEAD, FORGE_LEVEL] = FORGE_INTRO.split('\n');
+
+export function forgeIntro(strength = null, other = false) {
+  const lines = strengthLines({ ...strength, other }).filter(line => line !== LEVEL_LINE);
+  if (!lines.length) return FORGE_INTRO;
+  const level = lines[0] === ORIGINAL_LINE ? lines.shift() : `- ${FORGE_LEVEL}`;
+  return [FORGE_HEAD, ...[level, ...lines].map(line => line.slice(2))].join('\n');
+}
+
 export const FORGE_ASK = {
-  wild: `Write exactly one Battle Block for a wild Pokémon battle that could start in the latest scene, and nothing else. Use wild Pokémon that fit the surroundings, even if a Trainer is present.`,
   trainer: `Write exactly one Battle Block for a Trainer battle that could start in the latest scene, and nothing else. Use a Trainer from the scene; if none is present, bring in a Trainer who fits the place.`,
+
+  double: `Write exactly one Battle Block for a Double Battle (format: double) that could start in the latest scene, and nothing else. The opponent can be one Trainer, or two Trainers with the second as foe partner. Use Trainers from the scene; if none is present, bring in Trainers who fit the place. A companion of {{user}} in the scene can join as partner.`,
 };
+
+const FORGE_TAKEN = Object.freeze({
+  trainer: names => `Already in a battle in this message: ${names}. For this one, use a different Trainer from the scene, or bring in one who would plausibly be nearby.`,
+  double: names => `Already in a battle in this message: ${names}. For this one, use different Trainers from the scene, or bring in ones who would plausibly be nearby.`,
+});
+export const forgeTaken = (names, kind = 'trainer') => (FORGE_TAKEN[kind] ?? FORGE_TAKEN.trainer)(names);
+
+const AVOIDS_TAKEN = new Set(['trainer', 'double']);
+
+function battleTrainers(spec) {
+  if (spec?.wild !== false) return [];
+  const { oldTitles = false, oldJapanese = false } = spec;
+  return [[spec.name, spec.trainerClass], [spec.foePartner?.name, null]].filter(([name]) => name)
+    .map(([name, trainerClass]) => [name, norm(personalName({ name, trainerClass, oldTitles, oldJapanese }))]);
+}
+
+function takenIn(message, at, reading) {
+  const seen = new Map();
+  for (const block of battlesIn(message, at, reading)) {
+    for (const [name, key] of battleTrainers(parseBattle(block.body, reading).spec)) if (key && !seen.has(key)) seen.set(key, name);
+  }
+  return [...seen.values()];
+}
 
 /** Whether a message can ever have the forge button: an AI message */
 export const mayForge = message => message?.role === 'char';
@@ -42,24 +78,29 @@ export function pastIn(entries, texts) {
   return entries.filter(e => e.key.split(',').map(k => k.trim().toLowerCase()).some(k => k && all.includes(k))).map(e => e.content);
 }
 
-function forgeMessages({ scene, party, past = [] }, kind) {
-  const system = [FORGE_INTRO, '## Battle Block', BATTLE_BLOCK_PART, "## {{user}}'s Party", party,
+function forgeMessages({ scene, party, past = [], other = false }, kind, gen, taken, rows = false, strength = null) {
+  const system = [forgeIntro(strength, other), '## Battle Block', battleBlockPart(gen, rows, other), "## {{user}}'s Party", party,
     ...(past.length ? ['## Last Battles', past.join('\n')] : [])].join('\n\n');
-  return [{ role: 'system', content: system }, { role: 'user', content: `## Recent Scene (oldest first)\n\n${sceneLines(scene)}\n\n${FORGE_ASK[kind]}` }];
+  const avoid = taken.length ? `\n\n${forgeTaken(taken.join(', '), kind)}` : '';
+  return [{ role: 'system', content: system }, { role: 'user', content: `## Recent Scene (oldest first)\n\n${sceneLines(scene)}\n\n${FORGE_ASK[kind]}${avoid}` }];
 }
 
-function forgeBasis(chat, at, { state, sim, naming = {} }) {
+function forgeBasis(chat, at, { state, sim, naming = {}, abilities = true }) {
   const scene = sceneOf(chat, at);
-  return { scene, party: varTexts(state, { sim, ...naming }).party, past: pastIn(trainerLore(state, naming), scene.map(s => s.text)), reading: rulesAt(chat)(at) };
+
+  return { scene, party: varTexts(state, { sim, ...naming, abilities }).party, past: pastIn(trainerLore(state, naming), scene.map(s => s.text)), reading: rulesAt(chat)(at),
+    ...(otherBotChat(chat) ? { other: true } : {}) };
 }
 
-export function forgeRequest({ chat, key, quiet, state, sim, naming, kind }) {
+export function forgeRequest({ chat, key, quiet, state, sim, naming, abilities = true, kind, gen = null, rows = false, strength = null }) {
   if (!quiet) return { why: 'replying' };
   const at = forgeAt(chat);
   const message = chat?.message?.[at];
   if (!message || forgeKey(messageId(message, at)) !== key) return { why: 'sceneMoved' };
-  const basis = forgeBasis(chat, at, { state, sim, naming });
-  return { id: messageId(message, at), basis, ...(Object.hasOwn(FORGE_ASK, kind ?? '') ? { messages: forgeMessages(basis, kind) } : {}) };
+  const basis = forgeBasis(chat, at, { state, sim, naming, abilities });
+  if (!Object.hasOwn(FORGE_ASK, kind ?? '')) return { id: messageId(message, at), basis };
+  const taken = AVOIDS_TAKEN.has(kind) ? takenIn(message, at, basis.reading) : [];
+  return { id: messageId(message, at), basis, messages: forgeMessages(basis, kind, gen, taken, rows, strength) };
 }
 
 export function pickBlock(answer, reading) {
@@ -67,7 +108,8 @@ export function pickBlock(answer, reading) {
   if (answer?.type !== 'success' || typeof answer.result !== 'string') return { why: 'aiFail' };
   const block = findBlocks(answer.result).find(b => b.kind === 'battle');
   if (!block) return { why: 'noBlock' };
-  if (!parseBattle(block.body, reading).spec) return { why: 'badBlock' };
+  const { spec } = parseBattle(block.body, reading);
+  if (!spec) return { why: 'badBlock' };
   return { block: `<pkb-battle>\n${block.body.trim()}\n</pkb-battle>` };
 }
 

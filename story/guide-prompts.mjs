@@ -27,6 +27,18 @@ export const GUIDE_ENDED = [
   'If it fits, an evolution can happen mid-battle instead, as an awakening at a knockout the evolving Pokémon landed. Only the timing changes: the moves, damage, knockouts and outcome stay the same. If the evolving Pokémon knocked out no one, show the evolution after the battle as a dramatic moment of its own, with the Pokémon glowing as it changes.',
 ];
 
+export const GUIDE_SHOWS = Object.freeze({
+  cheer: 'A keepsake raised a Pokémon\'s stats in this battle: in a few lines, show the keepsake in the scene, held out by its Trainer or carried by the Pokémon itself, then the bond between them resonating and the Pokémon growing stronger with fresh resolve.',
+  taunt: 'An item taunted a Trainer in this battle: show vividly what was done with it, as comically, provocatively or bitterly as the item invites, and the Trainer losing their temper.',
+  distract: 'An item distracted a Trainer in this battle: show vividly what was done with it, as comically, embarrassingly or painfully as the item invites, and the Trainer losing their composure.',
+  mega: 'When a Pokémon Mega Evolves, show it as a transformation in the middle of the battle: light wraps the Pokémon, then breaks away to reveal its Mega form and what has changed in its look.',
+  zmove: 'When a Z-Move is used, show the Trainer and the Pokémon striking the Z-Move pose together, Z-Power glowing as it surges into the Pokémon, and the move unleashed on a far grander scale than usual.',
+  burst: 'When Necrozma Ultra Bursts, show it erupting in blinding light and reshaping into its radiant golden form.',
+  dynamax: 'When a Pokémon Dynamaxes or Gigantamaxes, show it swelling to a towering size, wreathed in red energy, and any changed Gigantamax form; when it ends, show it shrinking back.',
+  tera: 'When a Pokémon Terastallizes, show it encased in gleaming, faceted crystal like a gem, with a jewel crown shaped after its Tera Type on its head.',
+  raid: "This was a Max Raid: show it as a dramatic clash, with the den's beam of light, the towering Dynamax boss and the Trainers taking it on together.",
+});
+
 /** Sent while the battle is still going on */
 export const GUIDE_ONGOING = [
   'Leave the tension hanging, without pushing toward a finish.',

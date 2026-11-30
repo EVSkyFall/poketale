@@ -6,18 +6,19 @@ import storyNames from '../data/story-names.json' with { type: 'json' };
 import aiForms from '../data/names/ai-forms.json' with { type: 'json' };
 import { PARTY_MAX, PAIR_TEAM_MAX, MAX_LEVEL, MAX_MOVES, MAX_IV, OT_NAME_MAX } from './rules.mjs';
 import { STATS } from '../engine/mon.mjs';
+import { BALLS } from '../engine/capture.mjs';
 import { toID, koSpellings, readsOfficial } from '../names/index.js'; // English name -> Showdown id (same as the name tables)
 import { DEFAULT_EMOJI, CUSTOM_EFFECTS, customItemId, splitEmoji, topEffect } from './custom-items.mjs';
 import { ruleNote } from './failure.mjs';
-import { readTime, clockHourOf, readRegion } from './compat.mjs';
+import { readTime, clockHourOf, readRegion, readWeather, readPlaceWord } from './compat.mjs';
+import { badgesNamed } from './badges.mjs';
 import { norm } from './norm.mjs';
 import { readHair, readOutfit } from './trainer-colors.mjs';
 import { readStyles } from './trainer-pool.mjs';
-import { ITEM_EFFECTS_READY } from './item-effects.mjs';
 import { readFormWords, readsNamesSince } from './form-words.mjs';
 import { ITEM_NAMES_SINCE, Z_RING_NAMES, DYNAMAX_BAND_NAMES } from './items.mjs';
-import { DEFAULT_STANDARD, MACHINE_STANDARDS, MACHINE_KINDS, LATEST_GEN, regionStandard, regionGames, parseMachineId, isMachineId, isRegionDisc, lookupStandards,
-  nearestStandards, standardsByGen, unknownRegionFrom } from './machine-standards.mjs';
+import { DEFAULT_STANDARD, MACHINE_STANDARDS, MACHINE_KINDS, LATEST_GEN, regionStandard, originStandard, regionGames, parseMachineId, isMachineId, isRegionDisc, lookupStandards,
+  nearestStandards, standardsByGen, unknownRegionFrom, readsStandard, discDigits } from './machine-standards.mjs';
 import { machineByMove, machineByNumber, tmMove } from './item-info.mjs';
 
 export { norm };
@@ -84,7 +85,7 @@ function buildReverse(kind, official, off = [], discs = null) {
 export const readsFormNames = reading => reading?.aiFormNames !== false;
 
 /** Whether a reading reads item effects and owners */
-export const readsItemTags = reading => ITEM_EFFECTS_READY && reading?.itemTags !== false;
+export const readsItemTags = reading => reading?.itemTags !== false;
 
 export const readsFoeLooks = reading => reading?.foeLooks !== false;
 
@@ -97,6 +98,50 @@ const STYLE_KEYS = new Set(['outfitStyle', 'foePartnerStyle']);
 
 /** Whether a reading reads the battle block's region field */
 export const readsBattleRegion = reading => reading?.battleRegion !== false;
+
+export const readsRaidBlock = reading => reading?.raidBlock011 !== false;
+
+export const readsBattleShape = reading => reading?.battleShape011 !== false;
+
+const readsSceneFields = reading => reading?.sceneFields011 !== false;
+
+const readsBadgeField = reading => reading?.badgeField011 !== false;
+
+const readsPlaceTerrain = reading => reading?.placeTerrain011 !== false;
+
+const GROUND_KEYS = new Set(['biome', '바이옴', '지형'].map(norm));
+
+const battlePlaceKey = (read, key, reading) => {
+  if (read !== 'place' && read !== 'terrain') return read;
+  if (!readsPlaceTerrain(reading)) return read === 'place' ? 'place' : null;
+  return read === 'terrain' || GROUND_KEYS.has(key) ? 'terrain' : 'placeName';
+};
+
+const battleGround = (terrain, place) => {
+  if (terrain !== undefined) return { ground: storyNames.biomes[norm(terrain)] ?? null, name: place ?? null };
+  const ground = place === undefined ? null : storyNames.biomes[norm(place)] ?? null;
+  return { ground, name: ground || place === undefined ? null : place };
+};
+
+export function readRaid(value) {
+  let rare = null;
+  const rest = String(value ?? '').split(/[\s,，/|·()（）]+/).filter(word => {
+    const kind = word && RAID_KIND.get(norm(word));
+    if (!kind) return true;
+    rare ??= kind === 'rare';
+    return false;
+  }).join(' ');
+  const stars = readRaidStars(rest);
+  return stars ? { stars, rare: !!rare } : null;
+}
+
+export function readRaidStars(value) {
+  const text = String(value ?? '').trim();
+  const run = /^([★☆⭐]\uFE0F?){1,5}$/u.test(text) ? [...text.replace(/\uFE0F/g, '')].length : null;
+  const m = run ? null : /^(?:(?:별|stars?)\s*)?([1-5])\s*(?:★|☆|⭐\uFE0F?|stars?|star|성|별|개)?$/iu.exec(text);
+  const n = run ?? (m ? Number(m[1]) : null);
+  return n >= 1 && n <= 5 ? n : null;
+}
 
 /** Whether a reading reads a trainer's name with the newer title words */
 const readsNamedTitles = reading => reading?.namedTitles !== false;
@@ -227,6 +272,7 @@ function tmId(raw, reading) {
 }
 
 export const readsRegionMachines = reading => reading?.regionMachines !== false;
+const readsNextDisc = reading => reading?.discNext011 !== false;
 
 const OLD_DISCS = Object.freeze({ regionMachines: false });
 
@@ -307,18 +353,21 @@ function moveNamed(raw, reading) {
   return null;
 }
 
-const tagStandard = (region, gen) => regionStandard(region, gen ? { gen } : null) ?? DEFAULT_STANDARD;
+const printsThreeDigits = std => discDigits(std) === 3;
+
+const tagStandard = (region, gen, reading) => (reading?.discOrigin011 === true ? originStandard(region, gen ? { gen } : null)
+  : regionStandard(region, gen ? { gen } : null, reading)) ?? DEFAULT_STANDARD;
 
 const tagGen = text => Number(/(\d)\s*세대|\bgen\.?\s*(\d)/i.exec(String(text ?? ''))?.slice(1).find(Boolean)) || null;
 
 function machineRef(raw, reading) {
-  const own = [...new Set([raw, dropGloss(raw)])].map(toID).find(id => isRegionDisc(id) && Object.hasOwn(itemsTable, id));
+  const own = [...new Set([raw, dropGloss(raw)])].map(toID).find(id => isRegionDisc(id) && Object.hasOwn(itemsTable, id) && readsStandard(reading, parseMachineId(id).std));
   if (own) return { item: own, alts: [] };
   let tagged = null, tagRegion = null;
   const text = String(raw ?? '').replace(PAREN, (all, inner) => {
     const region = readRegion(inner);
     if (!region) return all;
-    if (!tagged) { tagged = tagStandard(region, tagGen(inner)); tagRegion = region; }
+    if (!tagged) { tagged = tagStandard(region, tagGen(inner), reading); tagRegion = region; }
     return ' ';
   });
 
@@ -336,9 +385,9 @@ function machineRef(raw, reading) {
   if (move && number !== null && !tagged) return numberAndMove({ kind: parts.kind, number, digits: m[1], move, reading });
   const home = reading?.machineStd ?? DEFAULT_STANDARD, printed = number === null ? null : machineByNumber(home, parts.kind, number);
   const svNumber = !tagged && number !== null && m[1].length === 3 && (gen ?? MACHINE_STANDARDS[DEFAULT_STANDARD].gen) >= MACHINE_STANDARDS[DEFAULT_STANDARD].gen
-    && (m[1][0] === '0' || !printed || (!!move && tmMove(printed) !== move));
+    && ((m[1][0] === '0' && !printsThreeDigits(home)) || !printed || (!!move && tmMove(printed) !== move));
   const std = tagged ?? (svNumber ? DEFAULT_STANDARD : home);
-  const order = lookupStandards(std, tagged ? tagRegion : svNumber ? null : reading?.machineRegion ?? null, gen);
+  const order = lookupStandards(std, tagged ? tagRegion : svNumber ? null : reading?.machineRegion ?? null, gen, reading);
   const found = list => { const ids = [...new Set(list.filter(Boolean))]; return ids.length ? { item: ids[0], alts: ids.slice(1) } : null; };
   if (move) {
     const exact = parts.kind !== 'tm';
@@ -355,26 +404,33 @@ function numberAndMove({ kind, number, digits, move, reading }) {
   const allowed = s => !gen || MACHINE_STANDARDS[s].gen <= gen;
   const exact = kind !== 'tm', kinds = exact ? [kind] : [kind, ...MACHINE_KINDS.filter(k => k !== kind)];
   const svOnly = digits.length === 3 && digits[0] === '0' && (gen ?? LATEST_GEN) >= LATEST_GEN;
-  const byNumber = s => (svOnly && s !== DEFAULT_STANDARD ? null : kinds.map(k => machineByNumber(s, k, number)).find(id => id && tmMove(id) === move) ?? null);
+  const byNumber = s => (svOnly && !printsThreeDigits(s) ? null : kinds.map(k => machineByNumber(s, k, number)).find(id => id && tmMove(id) === move) ?? null);
   const byMove = s => machineByMove(s, move, kind, { exact });
   const std = reading?.machineStd ?? DEFAULT_STANDARD, region = reading?.machineRegion ?? null;
-  const homeGames = regionGames(region).length ? regionGames(region) : std !== DEFAULT_STANDARD ? [std] : [];
-  const steps = homeGames.length ? regionSteps(std, homeGames, allowed, byNumber, byMove) : unknownRegion(gen, allowed, byNumber, byMove);
+  const homeGames = regionGames(region, reading).length ? regionGames(region, reading) : std !== DEFAULT_STANDARD ? [std] : [];
+  const next = readsNextDisc(reading);
+  const steps = homeGames.length ? regionSteps(std, homeGames, allowed, byNumber, byMove, next, reading) : unknownRegion(gen, allowed, byNumber, byMove, next, reading);
   const ids = [...new Set(steps.flat().filter(Boolean))];
   return ids.length ? { item: ids[0], alts: ids.slice(1) } : null;
 }
-/** numberAndMove's steps 1-5 for a known region: lists of discs, in order */
-function regionSteps(std, homeGames, allowed, byNumber, byMove) {
-  const home = nearestStandards(std).filter(s => homeGames.includes(s));
-  const others = standardsByGen(MACHINE_STANDARDS[std].gen).filter(s => !homeGames.includes(s));
+
+function regionSteps(std, homeGames, allowed, byNumber, byMove, next, reading) {
+  const home = nearestStandards(std, reading).filter(s => homeGames.includes(s));
+  const others = standardsByGen(MACHINE_STANDARDS[std].gen, reading).filter(s => !homeGames.includes(s));
   const homeIn = home.filter(allowed), othersIn = others.filter(allowed), past = [...home, ...others].filter(s => !allowed(s));
-  return [homeIn.map(byNumber), othersIn.map(byNumber), homeIn.map(byMove), othersIn.map(byMove), [byMove(DEFAULT_STANDARD)], past.map(byMove)];
+  const later = next ? home.filter(s => !allowed(s)) : [];
+  const laterOthers = next ? laterGames(MACHINE_STANDARDS[std].gen, allowed, reading).filter(s => !homeGames.includes(s)) : [];
+  return [homeIn.map(byNumber), othersIn.map(byNumber), homeIn.map(byMove), othersIn.map(byMove), later.map(byNumber), later.map(byMove),
+    laterOthers.map(byNumber), laterOthers.map(byMove), [byMove(DEFAULT_STANDARD)], past.map(byMove)];
 }
 
-function unknownRegion(gen, allowed, byNumber, byMove) {
-  const order = standardsByGen(unknownRegionFrom(gen));
-  return [order.filter(allowed).map(byNumber), [byMove(DEFAULT_STANDARD)], order.map(byMove)];
+function unknownRegion(gen, allowed, byNumber, byMove, next, reading) {
+  const order = standardsByGen(unknownRegionFrom(gen), reading);
+  const later = next ? laterGames(unknownRegionFrom(gen), allowed, reading) : [];
+  return [order.filter(allowed).map(byNumber), later.map(byNumber), [byMove(DEFAULT_STANDARD)], order.map(byMove)];
 }
+
+const laterGames = (from, allowed, reading) => standardsByGen(from, reading).filter(s => !allowed(s) && MACHINE_STANDARDS[s].gen > from);
 
 export function speciesName(raw, reading, form) {
   const id = lookupId('species', raw, { reading, form });
@@ -445,9 +501,14 @@ export function hashKey(str) {
   return (n % 36 ** 8).toString(36).padStart(8, '0');
 }
 
-const BLOCK_KINDS = 'battle|change|end|act|shop';
+const BLOCK_KINDS = 'battle|change|end|act|shop|zone';
+
+const OLD_KINDS = 'battle|change|end|act|shop';
+
+const readsZoneBlock = reading => reading?.zoneBlock011 !== false;
 
 const BLOCK_RE = new RegExp(String.raw`<\s*pkb-(${BLOCK_KINDS})\s*>([\s\S]*?)<\s*\/\s*pkb-\1\s*>`, 'gi');
+const OLD_BLOCK_RE = new RegExp(String.raw`<\s*pkb-(${OLD_KINDS})\s*>([\s\S]*?)<\s*\/\s*pkb-\1\s*>`, 'gi');
 export const TAG_RE = /<pkb#([a-z0-9]+)>/g;
 
 export const MARK_RE = /<pkb!([a-z]):([a-z0-9]+)>/g;
@@ -458,15 +519,17 @@ export const readsBlockEdges = reading => reading?.blockEdges !== false;
 
 export function findBlocks(text, reading) {
   const s = String(text ?? '');
-  if (!readsBlockEdges(reading)) return [...s.matchAll(BLOCK_RE)].map(m => blockOf(m[1], m[2], m.index, m.index + m[0].length));
-  return [...mentionsOut(s).matchAll(NARROW_RE)].map(m => {
+  if (!readsBlockEdges(reading)) return [...s.matchAll(readsZoneBlock(reading) ? BLOCK_RE : OLD_BLOCK_RE)].map(m => blockOf(m[1], m[2], m.index, m.index + m[0].length));
+  return [...mentionsOut(s).matchAll(narrowFor(reading))].map(m => {
     const from = m.index + m[0].indexOf('>') + 1;
     return blockOf(m[1], s.slice(from, from + m[2].length), m.index, m.index + m[0].length);
   });
 }
 const blockOf = (kind, body, start, end) => ({ kind: kind.toLowerCase(), body, start, end, key: hashKey(body.trim()) });
 
-const NARROW_RE = new RegExp(String.raw`<\s*pkb-(${BLOCK_KINDS})\s*>((?:(?!<\s*pkb-\1\s*>)[\s\S])*?)<\s*\/\s*pkb-\1\s*>`, 'gi');
+const narrowRe = kinds => new RegExp(String.raw`<\s*pkb-(${kinds})\s*>((?:(?!<\s*pkb-\1\s*>)[\s\S])*?)<\s*\/\s*pkb-\1\s*>`, 'gi');
+const NARROW_RE = narrowRe(BLOCK_KINDS), OLD_NARROW_RE = narrowRe(OLD_KINDS);
+const narrowFor = reading => (readsZoneBlock(reading) ? NARROW_RE : OLD_NARROW_RE);
 
 const CODE_SPAN_RE = /(?<!`)(`+)(?!`)[^\n]*?[^`\n]\1(?!`)/g;
 
@@ -507,7 +570,8 @@ export function blockCuts(text, reading) {
   const cuts = findBlocks(s, reading).map(block => ({ start: cutStart(s, block, edges), end: block.end, block }));
   if (edges) spanCuts(s, cuts);
 
-  const whole = edges && reading ? drafts(s) : (from, to) => wholeBlocks(s, from, to);
+  const narrow = narrowFor(reading);
+  const whole = edges && reading ? drafts(s, narrow) : (from, to) => wholeBlocks(s, from, to, s, narrow);
   const loose = [];
   cuts.forEach((cut, i) => {
     const from = i ? cuts[i - 1].end : 0;
@@ -517,16 +581,16 @@ export function blockCuts(text, reading) {
   return [...cuts, ...loose].sort((a, b) => a.start - b.start);
 }
 
-function wholeBlocks(text, from, to, masked = text) {
-  return [...masked.slice(from, to).matchAll(NARROW_RE)].map(m => {
+function wholeBlocks(text, from, to, masked = text, narrow = NARROW_RE) {
+  return [...masked.slice(from, to).matchAll(narrow)].map(m => {
     const start = from + m.index, end = start + m[0].length;
     return { start: pastReasoning(text, start, end - CLOSE_TAG_RE.exec(m[0])[0].length), end };
   });
 }
 
-function drafts(text) {
+function drafts(text, narrow) {
   const masked = codeMentionsOut(text), reasoning = [...masked.matchAll(REASONING_RE)].map(m => [m.index, m.index + m[0].length]);
-  return (from, to) => reasoning.flatMap(([start, end]) => (start < to && end > from ? wholeBlocks(text, Math.max(start, from), Math.min(end, to), masked) : []));
+  return (from, to) => reasoning.flatMap(([start, end]) => (start < to && end > from ? wholeBlocks(text, Math.max(start, from), Math.min(end, to), masked, narrow) : []));
 }
 
 function spanCuts(text, cuts) {
@@ -575,6 +639,10 @@ export const shopsInText = (text, id, reading) => findBlocks(text, reading).filt
   .map((b, n) => ({ ...b, hash: b.key, key: battleKey(`shop:${id}`, n, b.body), shop: parseShop(b.body) }));
 export const shopsIn = (message, index, reading) => shopsInText(message?.data ?? '', messageId(message, index), reading);
 
+export const zonesInText = (text, id, reading) => findBlocks(text, reading).filter(b => b.kind === 'zone')
+  .map((b, n) => ({ ...b, hash: b.key, key: battleKey(`zone:${id}`, n, b.body), zone: parseZone(b.body) }));
+export const zonesIn = (message, index, reading) => zonesInText(message?.data ?? '', messageId(message, index), reading);
+
 export function findTags(text) {
   return [...String(text ?? '').matchAll(TAG_RE)].map(m => ({ key: m[1], start: m.index, end: m.index + m[0].length }));
 }
@@ -588,7 +656,7 @@ const tidy = text => text.replace(TAG_RE, '').replace(MARK_RE, '').replace(/[ \t
 
 export const stripForPrompt = (text, reading) => tidy(withoutBlocks(text, reading));
 
-export const stripBlocksRead = (text, reading) => (readsBlockEdges(reading) ? stripForPrompt(text, reading) : tidy(String(text ?? '').replace(BLOCK_RE, '')));
+export const stripBlocksRead = (text, reading) => (readsBlockEdges(reading) ? stripForPrompt(text, reading) : tidy(String(text ?? '').replace(readsZoneBlock(reading) ? BLOCK_RE : OLD_BLOCK_RE, '')));
 
 // -- Reading lines -----------------------------------------------
 
@@ -607,9 +675,15 @@ function lines(body, errors) {
 const BATTLE_KEYS = words({
   opponent: ['opponent', 'type', 'battle', 'vs', '상대', '종류', '배틀'], name: ['name', 'trainer', 'trainername', '이름', '트레이너이름'],
   gender: ['gender', 'sex', '성별'], look: ['look', 'looks', 'appearance', '모습', '외모', '겉모습'], class: ['class', 'trainerclass', 'job', '직업'], rank: ['rank', 'tier', '등급'],
-  place: ['place', 'biome', 'location', 'area', '장소', '바이옴', '지형'], time: ['time', '시간', '시간대'], pokemon: ['pokemon', 'mon', '포켓몬'],
+  place: ['place', 'biome', 'location', 'area', '장소', '바이옴', '지형'],
+
+  terrain: ['terrain', 'ground', 'groundtype', 'field'], time: ['time', '시간', '시간대'], pokemon: ['pokemon', 'mon', '포켓몬'],
   // the battle's region (read only with readsBattleRegion)
   region: ['region', '지방', '지역'],
+
+  weather: ['weather', '날씨', '기상'], date: ['date', 'day', '날짜', '일자'],
+  // a Max Raid's stars (read only with readsRaidBlock)
+  raid: ['raid', 'maxraid', 'raidstars', 'raidbattle', 'maxraidbattle', '레이드', '맥스레이드', '레이드별', '맥스레이드배틀', '레이드배틀'],
   format: ['format', 'battleformat', 'battlestyle', 'style', '형식', '배틀형식', '방식'],
   partner: ['partner', 'ally', 'partnername', 'allyname', '동료', '파트너', '동료이름'],
   partnerPokemon: ['partnerpokemon', 'allypokemon', 'partnermon', 'allymon', '동료포켓몬', '파트너포켓몬'],
@@ -630,6 +704,8 @@ const BATTLE_KEYS = words({
   outfitStyle: ['outfitstyle', 'clothingstyle', 'clothesstyle', 'outfitkind', '스타일', '옷스타일', '복장스타일', '의상스타일', '옷종류'],
   foePartnerStyle: ['foepartnerstyle', 'foepartneroutfitstyle', 'opponent2style', 'trainer2style', 'style2', '상대동료스타일', '상대2스타일', '둘째상대스타일', '스타일2'],
 });
+
+const RAID_KIND = words({ rare: ['rare', 'rareden', 'purple', '레어', '레어굴', '레어레이드', '보라', '보랏빛', '보라색'], normal: ['normal', 'normalden', 'red', '보통', '일반', '보통굴', '빨강', '붉은'] });
 const FORMAT = words({ single: ['single', 'singles', 'singlebattle', '1v1', '싱글', '싱글배틀'], double: ['double', 'doubles', 'doublebattle', '2v2', '더블', '더블배틀'] });
 // Most wild Pokemon one double battle block may hold (two appear together)
 const WILD_DOUBLE_MAX = 2;
@@ -639,12 +715,18 @@ const SET_KEYS = words({
   name: ['nickname', 'name', '별명', '이름', '닉네임'], hp: ['hp', '체력'], status: ['status', '상태', '상태이상'], level: ['level', 'lv', 'lvl', '레벨'],
   box: ['box', '박스'], party: ['party', '파티'], ot: ['ot', 'originaltrainer', '어버이'], ivs: ['ivs', 'iv', '개체값'],
 });
+
+const readsAddBall = reading => reading?.addBall011 !== false;
+const BALL_KEYS = words({ ball: ['ball', '볼'] });
+
 const CHANGE_KEYS = words({
   add: ['add', 'get', 'catch', '추가', '얻음', '받음', '잡음'], level: ['level', 'levelup', 'lv', '레벨', '레벨업'], heal: ['heal', 'restore', '회복', '치료'],
   item: ['item', 'bag', 'items', '도구', '가방', '아이템'], release: ['release', 'farewell', '놓아주기', '떠나보내기', '방생'],
   deposit: ['deposit', 'tobox', '맡기기', '보관'], withdraw: ['withdraw', 'toparty', '꺼내기'], nickname: ['nickname', 'rename', '별명', '이름'],
   hold: ['hold', 'helditem', 'give', '지닌도구', '지니기', '들리기'], evolve: ['evolve', 'evolution', '진화'], teach: ['teach', 'learn', 'move', '기술', '가르치기', '배우기'],
   money: ['money', 'cash', '돈', '소지금', '금액'], egg: ['egg', '알', '알받기'],
+  // read only with readsBadgeField
+  badge: ['badge', 'gymbadge', 'badges', '배지', '뱃지', '체육관배지'],
 });
 
 const LEVEL_RES = [/(?:\blv\.?|\blvl\.?|\bl|레벨)\s*\.?\s*(\d{1,3})(?!\d)/i, /(?<!\d)(\d{1,3})\s*(?:레벨|lv\b)/i];
@@ -720,7 +802,7 @@ function parseSet(value, errors, dest, warnings = errors, reading, tags = false)
   if (!segs.length) { errors.push(note('emptyMon')); return null; }
   let { level } = takeLevel(segs[0]);
   const set = {};
-  let to = 'party', ot = null, custom = null, fields = { effect: null, owner: '' };
+  let to = 'party', ot = null, custom = null, ball = null, fields = { effect: null, owner: '' };
   // the later IV field wins (6V / six numbers / nV are one field)
   const ivField = (v, seg) => {
     const r = readIvs(v);
@@ -732,6 +814,15 @@ function parseSet(value, errors, dest, warnings = errors, reading, tags = false)
 
     const field = tags ? itemField(seg) : null;
     if (field) { fields = joinField(fields, field); continue; }
+    const balled = dest && readsAddBall(reading) ? splitSeg(seg, BALL_KEYS) : null;
+    if (balled) {
+      // a ball's name as the bag reads it (English or Korean), and only a ball
+      const id = balled[1] ? lookupId('items', balled[1], { reading }) : null;
+      if (!balled[1]) errors.push(note('noValue', { text: seg }));
+      else if (id && Object.hasOwn(BALLS, id)) ball = id;
+      else warn(note('unknownBall', { value: balled[1] })); // the Pokemon still joins, in a Poke Ball
+      continue;
+    }
     const kv = splitSeg(seg, SET_KEYS);
     if (!kv) {
       // a field with only a value and no key: level, HP%, gender symbol, shiny
@@ -820,7 +911,7 @@ function parseSet(value, errors, dest, warnings = errors, reading, tags = false)
   if (level == null) { errors.push(note('noLevel', { name: rest })); return null; }
   if (level < 1 || level > MAX_LEVEL) { errors.push(note('monLevelRange', { max: MAX_LEVEL, name: rest, level })); return null; }
   if (custom) custom = withFields(custom, fields.effect, fields.owner);
-  return { set: { species, level, ...set }, to, ...(ot ? { ot } : {}), ...(custom ? { custom } : {}) };
+  return { set: { species, level, ...set }, to, ...(ot ? { ot } : {}), ...(custom ? { custom } : {}), ...(ball ? { ball } : {}) };
 }
 
 export const readsGmaxFactor = reading => reading?.gmaxFactor !== false;
@@ -855,20 +946,26 @@ export function parseBattle(body, reading) {
 
   let format = null, partnerName = null, foePartnerName = null, foePartnerLook = null, foePartnerGender = null;
   const partnerTeam = [], foePartnerTeam = [];
-  const foeLooks = readsFoeLooks(reading), colorFields = readsTrainerColors(reading), styleFields = readsMobStyles(reading), regionField = readsBattleRegion(reading);
+
+  const partnerGroups = [];
+  const foeLooks = readsFoeLooks(reading), colorFields = readsTrainerColors(reading), styleFields = readsMobStyles(reading), regionField = readsBattleRegion(reading),
+    raidField = readsRaidBlock(reading), sceneField = readsSceneFields(reading);
 
   let style = [], foePartnerStyle = null;
+  let terrainText, placeText;
 
   const colors = {}, foePartnerColors = {};
   for (const { key, value, line } of lines(body, errors)) {
     const read = BATTLE_KEYS.get(key);
 
     const k = (!foeLooks && (read === 'foePartnerLook' || read === 'foePartnerGender')) || (!colorFields && COLOR_KEYS.has(read))
-      || (!styleFields && STYLE_KEYS.has(read)) || (!regionField && read === 'region') ? null : read;
+      || (!styleFields && STYLE_KEYS.has(read)) || (!regionField && read === 'region') || (!raidField && read === 'raid')
+      || (!sceneField && (read === 'weather' || read === 'date')) ? null : battlePlaceKey(read, key, reading);
     if (!k) { errors.push(note('unknownKey', { line })); continue; }
     if (k === 'pokemon' || k === 'partnerPokemon' || k === 'foePartnerPokemon') {
       const r = parseSet(value, errors, false, errors, reading);
       if (r) ({ pokemon: spec.team, partnerPokemon: partnerTeam, foePartnerPokemon: foePartnerTeam })[k].push(r.set); else fatal = true;
+      if (r && k === 'partnerPokemon') (partnerGroups.at(-1) ?? (partnerGroups[0] = { name: null, team: [] })).team.push(r.set);
       continue;
     }
     if (!value) { errors.push(note('noValue', { text: line })); continue; }
@@ -889,10 +986,18 @@ export function parseBattle(body, reading) {
     } else if (k === 'place') {
       const b = storyNames.biomes[norm(value)];
       if (b) spec.place = b; else errors.push(note('unknownPlace', { value }));
-    } else if (k === 'region') {
+    } else if (k === 'terrain') {
+      terrainText = value;
+      if (!storyNames.biomes[norm(value)]) errors.push(note('unknownPlace', { value }));
+    }
+    else if (k === 'placeName') placeText = value;
+    else if (k === 'region') {
 
       const r = readRegion(value);
       if (r) spec.region = r;
+    } else if (k === 'raid') {
+      const raid = readRaid(value);
+      if (raid) { spec.raid = raid.stars; if (raid.rare) spec.raidRare = true; } else errors.push(note('raidStars', { value }));
     } else if (k === 'time') {
       const t = readTime(value), hour = clockHourOf(value);
       if (t) spec.time = t; else errors.push(note('timeWord', { value }));
@@ -908,7 +1013,7 @@ export function parseBattle(body, reading) {
 
       const read = readStyles(value);
       if (read.length) foePartnerStyle = read;
-    } else if (k === 'partner') partnerName = value;
+    } else if (k === 'partner') { partnerName = value; partnerGroups.push({ name: value, team: [] }); }
     else if (k === 'foePartner') foePartnerName = value;
     else if (k === 'foePartnerGender') {
       const g = GENDER.get(norm(value));
@@ -923,6 +1028,12 @@ export function parseBattle(body, reading) {
       else Object.assign(into, Object.fromEntries(Object.entries(readOutfit(value) ?? {}).filter(([, c]) => c)));
     }
   }
+  if (terrainText !== undefined || placeText !== undefined) {
+    const { ground, name } = battleGround(terrainText, placeText);
+    if (ground) spec.place = ground;
+    if (name) spec.placeName = name;
+  }
+  if (spec.raid && spec.wild == null) spec.wild = true; // a raid is a wild boss: its opponent line may be left out
   if (spec.wild == null) { errors.push(note('noSide')); fatal = true; }
   const n = spec.team.length;
   if (!n && !fatal) { errors.push(note('noMons')); fatal = true; }
@@ -938,6 +1049,9 @@ export function parseBattle(body, reading) {
   if (double) {
     spec.double = true;
     if (partnerTeam.length) spec.partner = { name: partnerName, team: partnerTeam };
+
+    const groups = partnerGroups.filter(group => group.team.length);
+    if (groups.length > 1) spec.partners = groups;
     if (foePartner) {
       spec.foePartner = { name: foePartnerName, team: foePartnerTeam };
       // the look implies the gender, as the first opponent's below
@@ -956,6 +1070,10 @@ export function parseBattle(body, reading) {
       if (team.length > PAIR_TEAM_MAX) { errors.push(note(rule, { max: PAIR_TEAM_MAX, n: team.length })); team.length = PAIR_TEAM_MAX; }
     }
   }
+
+  if (spec.raid && (spec.wild !== true || n !== 1)) { errors.push(note(spec.wild ? 'raidOne' : 'raidTrainer')); delete spec.raid; delete spec.raidRare; }
+
+  if (!fatal && spec.wild === true && n === 1 && spec.partner && !spec.raid && spec.boss !== true && readsBattleShape(reading)) spec.team.push(wildSecond(spec.team[0], body));
   // Without a rank, guess from the class (else the name)
   if (spec.boss == null) spec.boss = !spec.wild && BOSS_CLASS.test(`${spec.trainerClass ?? ''} ${spec.name ?? ''}`);
 
@@ -969,6 +1087,11 @@ export function parseBattle(body, reading) {
 
   if (!readsNamedJapanese(reading)) spec.oldJapanese = true;
   return { spec: fatal ? null : spec, errors };
+}
+
+export function wildSecond(first, body) {
+  const level = Math.min(MAX_LEVEL, Math.max(1, first.level + seededIndex(`wildSecond|${String(body ?? '').trim()}`, 3) - 1));
+  return { species: first.species, level };
 }
 
 // -- Change blocks ---------------------------------------------
@@ -1055,7 +1178,7 @@ export function parseChange(body, reading) {
   const errors = [], warnings = [];
   const ops = [];
   for (const { key, value, line } of lines(body, errors)) {
-    const op = CHANGE_KEYS.get(key);
+    const read = CHANGE_KEYS.get(key), op = read === 'badge' && !readsBadgeField(reading) ? undefined : read;
     if (!op) { errors.push(note('unknownKey', { line })); continue; }
     if (!value) { errors.push(note('noValue', { text: line })); continue; }
     const errs = [], warns = [];
@@ -1073,7 +1196,7 @@ function parseOp(op, value, errors, warnings, reading) {
   switch (op) {
     case 'add': {
       const r = parseSet(value, errors, true, warnings, reading, readsItemTags(reading));
-      return r && { op, set: r.set, to: r.to, ...(r.ot ? { ot: r.ot } : {}), ...(r.custom ? { custom: r.custom } : {}) };
+      return r && { op, set: r.set, to: r.to, ...(r.ot ? { ot: r.ot } : {}), ...(r.custom ? { custom: r.custom } : {}), ...(r.ball ? { ball: r.ball } : {}) };
     }
     case 'egg': {
 
@@ -1175,6 +1298,12 @@ function parseOp(op, value, errors, warnings, reading) {
       if (!move || (forget && !old)) return null;
       return old ? { op, ref: who, move, forget: old } : { op, ref: who, move };
     }
+    case 'badge': {
+
+      const ids = badgesNamed(value);
+      if (!ids.length) { errors.push(note('unknownBadge', { value })); return null; }
+      return { op, ids };
+    }
     case 'money': {
       const m = /^([+-])?\s*[₩$]?\s*(\d[\d,]*)\s*(?:원|₩|p|pokedollars?)?$/i.exec(value.trim());
       if (!m) { errors.push(note('badMoney', { value })); return null; }
@@ -1212,7 +1341,10 @@ export function parseEnd(body) {
   return { outcome: outcome ?? 'stop', errors };
 }
 
-const SHOP_KEYS = words({ shop: ['shop', 'kind', 'type', 'store', '상점', '가게', '종류'], name: ['name', '이름', '상호', '가게이름', '상점이름'] });
+const SHOP_KEYS = words({ shop: ['shop', 'kind', 'type', 'store', '상점', '가게', '종류'], name: ['name', '이름', '상호', '가게이름', '상점이름'],
+  town: ['town', 'city', '마을', '도시'] });
+
+const SCENE_KEYS = words({ region: ['region', '지방', '지역'], time: ['time', '시간', '시간대'], weather: ['weather', '날씨', '기상'], date: ['date', 'day', '날짜', '일자'] });
 const SHOP_KIND = words({
   mart: ['mart', 'pokemart', 'pokémart', 'poke mart', 'pokémon mart', 'friendly shop', 'friendlyshop', 'shop', 'store', 'market', 'convenience store',
     '프렌들리숍', '프렌들리샵', '상점', '마트', '포켓몬마트', '포케마트', '가게', '편의점'],
@@ -1223,13 +1355,57 @@ function parseShop(body) {
   const bare = String(body ?? '').trim();
 
   if (bare && !/[:：]/.test(bare)) return { kind: SHOP_KIND.get(norm(bare)) ?? 'mart' };
-  let kind = 'mart', name = '';
+  let kind = 'mart', name = '', town = '';
   for (const { key, value } of lines(body, [])) {
     const field = SHOP_KEYS.get(key);
     if (field === 'shop') kind = SHOP_KIND.get(norm(value)) ?? kind;
     else if (field === 'name') name = value.trim();
+    else if (field === 'town') town = value.trim();
   }
-  return name ? { kind, name } : { kind };
+  return { kind, ...(name ? { name } : {}), ...(town ? { town } : {}) };
+}
+
+const ZONE_KEYS = words({ place: ['place', 'location', 'area', 'name', '장소', '위치', '이름'], terrain: ['terrain', 'biome', 'field', '지형', '바이옴'] });
+
+export function parseZone(body) {
+  let place = '', terrain = null;
+  for (const { key, value } of lines(body, [])) {
+    const field = ZONE_KEYS.get(key);
+    if (field === 'place') place = value.trim();
+    else if (field === 'terrain') terrain = storyNames.biomes[norm(value)] ?? null;
+  }
+  return { place, terrain };
+}
+
+const SCENE_KINDS = new Set(['battle', 'shop', 'zone']);
+
+export function blockScene(kind, body, reading) {
+  if (!readsSceneFields(reading) || !SCENE_KINDS.has(kind)) return null;
+  const keys = kind === 'battle' ? BATTLE_KEYS : kind === 'shop' ? SHOP_KEYS : ZONE_KEYS;
+  const out = {};
+  let terrain, battleTerrain, battlePlace;
+  for (const { key, value } of lines(body, [])) {
+    const k = kind === 'battle' ? battlePlaceKey(keys.get(key), key, reading) : keys.get(key) ?? SCENE_KEYS.get(key);
+    if (!value) continue;
+    if (k === 'region') { const region = kind === 'battle' && !readsBattleRegion(reading) ? null : readRegion(value); if (region) out.region = region; }
+    else if (k === 'time') { const time = readTime(value); if (time) Object.assign(out, { timeOfDay: time, hour: clockHourOf(value) }); }
+    else if (k === 'weather') out.weather = readWeather(value) ?? 'none';
+    else if (k === 'date') out.date = value;
+    else if (k === 'place' && kind === 'battle') { const biome = storyNames.biomes[norm(value)]; if (biome) out.place = biome; }
+    else if ((k === 'place' && kind === 'zone') || (k === 'town' && kind === 'shop')) out.location = value;
+    else if (k === 'terrain' && kind === 'zone') terrain = storyNames.biomes[norm(value)] ?? null;
+    else if (k === 'terrain' && kind === 'battle') battleTerrain = value;
+    else if (k === 'placeName' && kind === 'battle') battlePlace = value;
+  }
+
+  if (battleTerrain !== undefined || battlePlace !== undefined) {
+    const { ground, name } = battleGround(battleTerrain, battlePlace);
+    if (name) out.location = name;
+    terrain = ground;
+  }
+  if (out.location) out.place = terrain ?? readPlaceWord(out.location) ?? null;
+  else if (terrain) out.place = terrain;
+  return Object.keys(out).length ? out : null;
 }
 
 const ACT_KEYS = words({ turn: ['turn', 'action', 'command', '턴', '행동', '명령'] });

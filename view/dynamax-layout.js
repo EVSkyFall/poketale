@@ -46,7 +46,7 @@ export function compactStyle() {
   return { text: k, rowsCut, width: COMPACT.width, height: COMPACT.height - rowsCut, lineCentre: rowsCut ? centre(k, rowsCut) : null };
 }
 
-const team = position => (position === 'player' || position === 'player2' ? 'player' : 'enemy');
+const team = position => (String(position).startsWith('player') ? 'player' : 'enemy');
 
 /** 'mine' | 'foe' | 'both' | null - which side has a giant */
 export function whoIsGiant(giants) {
@@ -111,6 +111,66 @@ export function fieldLayout(double, mons) {
 }
 /** Applies a layout transform to a point */
 export const mapPoint = (t, [x, y]) => [t.centre[0] + (x - t.centre[0]) * t.zoom + t.move[0], t.centre[1] + (y - t.centre[1]) * t.zoom + t.move[1]];
+
+export const QUAD_FIT = Object.freeze({ width: 64, height: 50 });
+export const QUAD_GIANT = 60;
+export const QUAD_BOSS = Object.freeze({ width: 116 * 0.85, height: 112 * 0.85 }); // x0.85 of the spec's 116x112, foot (262,80)
+const QUAD_BOX = Object.freeze({ x: 1, step: 80, y: 109 });
+const QUAD_BASE = 40;
+
+export const QUAD_ARC = Object.freeze({ lift: MESSAGE_TOP - QUAD_BOX.y, boss: Object.freeze([262, 80]), squash: (P0[1] - P1[1]) / (P1[0] - P0[0]), radius: 150, angles: Object.freeze([45, 60, 75, 90]) });
+export const QUAD_DEPTH = Object.freeze({ back: 0.8 });
+const QUAD_SLOTS = Object.freeze(['player', 'player2', 'player3', 'player4']);
+
+export function quadArc({ lift, boss, squash: k, radius: R, angles } = QUAD_ARC) {
+  const centre = [MIDDLE[0], MIDDLE[1] - lift], us = [2 * centre[0] - boss[0], 2 * centre[1] - boss[1]];
+  const phis = angles.map(a => (a * Math.PI) / 180), meanCos = phis.reduce((sum, phi) => sum + Math.cos(phi), 0) / phis.length;
+  const ring = [us[0] + R * meanCos, us[1] - k * R];
+  const feet = phis.map(phi => [Math.round(ring[0] - R * Math.cos(phi)), Math.round(ring[1] + k * R * Math.sin(phi))]);
+  return { centre, us, ring, angles: [...angles], feet };
+}
+
+/** Feet of the 4-slot raid (quadArc) and the boss */
+export function quadFeet() {
+  const { feet } = quadArc();
+  return Object.freeze({ ...Object.fromEntries(QUAD_SLOTS.map((p, i) => [p, Object.freeze(feet[i])])), enemy: QUAD_ARC.boss });
+}
+const FEET = quadFeet();
+const [BACK_Y, FRONT_Y] = [FEET.player[1], FEET.player4[1]];
+
+export const quadDepth = y => Math.min(1, Math.max(QUAD_DEPTH.back, QUAD_DEPTH.back + ((1 - QUAD_DEPTH.back) * (y - BACK_Y)) / (FRONT_Y - BACK_Y)));
+
+export function quadLayout(mons) {
+  const positions = Object.keys(mons);
+  const giants = positions.filter(p => mons[p].giant);
+  const who = whoIsGiant(giants);
+  const out = { who: who ?? 'quad', camera: { zoom: 1, tilt: 0, horizon: HORIZON }, mons: {}, bases: {}, middles: [] };
+  for (const side of ['player', 'enemy']) out.bases[side] = { show: false, centre: BASE_CENTRE[side], zoom: 1, move: [0, 0] };
+  for (const position of positions) {
+    const { box } = mons[position], foot = [(box.left + box.right) / 2, box.bottom], w = box.right - box.left, h = box.bottom - box.top;
+    if (team(position) === 'enemy') {
+      const zoom = Math.min(QUAD_BOSS.height / h, QUAD_BOSS.width / w, MAX_GROW);
+      out.mons[position] = { kind: 'giant', centre: foot, zoom, move: [0, 0], depth: -Infinity };
+      continue;
+    }
+    const depth = quadDepth((FEET[position] ?? foot)[1]);
+    const fit = depth * Math.min(1, QUAD_FIT.height / h, QUAD_FIT.width / w);
+    const zoom = mons[position].giant ? Math.max(fit, Math.min(QUAD_GIANT / h, MAX_GROW)) : fit;
+    out.mons[position] = { kind: mons[position].giant ? 'giant' : 'normal', centre: foot, zoom, move: [0, 0], depth: foot[1] }; // a giant keeps its depth
+    out.middles.push({ position, side: 'player', x: foot[0], y: foot[1], width: Math.round(QUAD_BASE * depth) });
+  }
+  return out;
+}
+
+/** Thin boxes of ours, left to right in slot order (spec 6-1) */
+export function quadSpots(positions) {
+  const spots = {};
+  for (const p of positions) {
+    const i = ['player', 'player2', 'player3', 'player4'].indexOf(p);
+    if (i >= 0) spots[p] = { x: QUAD_BOX.x + QUAD_BOX.step * i, y: QUAD_BOX.y, thin: true };
+  }
+  return spots;
+}
 
 export function compactSpots(positions) {
   const { edge, overlap } = COMPACT, { width, height } = compactStyle(), step = height - overlap, spots = {};

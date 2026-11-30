@@ -2,10 +2,8 @@ import { shownSpecies } from '../names/index.js';
 import { PARTY_MAX, PAIR_TEAM_MAX } from './rules.mjs';
 import { WHAT, failureText } from './failure.mjs';
 import { say } from './screen-text.mjs';
+import { BIOMES } from '../view/arena.js';
 
-const BIOMES = ['town', 'plains', 'grass', 'tallGrass', 'metropolis', 'forest', 'sea', 'swamp', 'beach', 'lake', 'seabed', 'mountain', 'badlands',
-  'cave', 'desert', 'iceCave', 'meadow', 'powerPlant', 'volcano', 'graveyard', 'dojo', 'factory', 'ruins', 'wasteland', 'abyss', 'space',
-  'constructionSite', 'jungle', 'fairyCave', 'temple', 'slum', 'snowyForest', 'island', 'laboratory', 'end'];
 const keyOf = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const PLACE = Object.fromEntries(BIOMES.map(k => [keyOf(k), k]));
 
@@ -32,11 +30,12 @@ function wildPair(spec, lang) {
     mons: spec.team.slice(0, 2).map(m => ({ name: speciesName(m.species, lang), level: m.level })) };
 }
 
-export function battleTitle(spec, lang, { level = true } = {}) {
+export function battleTitle(spec, lang, { level = true, raid = !!spec?.raid } = {}) {
   if (!spec) return say(lang, 'card.title.battle');
   if (spec.wild) {
     const mon = spec.team?.[0];
     if (!mon) return say(lang, 'card.title.wildNone');
+    if (raid) return `${speciesName(mon.species, lang)}${level && mon.level ? ` Lv${mon.level}` : ''}`;
     const pair = wildPair(spec, lang);
     if (pair) return `${pair.lead} ${pair.mons.map(m => `${m.name}${level && m.level ? ` Lv${m.level}` : ''}`).join(` ${pair.join} `)}`;
     return `${say(lang, 'card.title.wild', { species: speciesName(mon.species, lang) })}${level && mon.level ? ` Lv${mon.level}` : ''}`;
@@ -46,6 +45,10 @@ export function battleTitle(spec, lang, { level = true } = {}) {
   return spec.foePartner ? `${first} & ${spec.foePartner.name || say(lang, 'spec.foePartner')}` : first;
 }
 
+export const RAID_LOOKS = Object.freeze({
+  normal: Object.freeze({ band: '#b8174a', edge: '#78001e', fill: '#fff3f6', ink: '#8c1037' }),
+  rare: Object.freeze({ band: '#7440c0', edge: '#45207f', fill: '#f7f2ff', ink: '#4f2a8a' }),
+});
 const LOOKS = {
   trainer: ['#d8434d', '#8e2835'],
   wild: ['#3f8a5a', '#245a37'],
@@ -101,7 +104,7 @@ export const CARD_CSS = [
 
   `.x-risu-pkb-face{position:relative;flex:none;width:64px;height:72px;}`,
   `.x-risu-pkb-facein{width:100%;height:100%;border:1.5px solid #8fb0c8;border-radius:8px;overflow:hidden;background:#dbe8f2;}`,
-  `.x-risu-pkb-facein img{display:block;width:100%;height:100%;object-fit:contain;image-rendering:pixelated;}`,
+  `.x-risu-pkb-facein img{display:block;width:100%;height:100%;margin:0;object-fit:contain;image-rendering:pixelated;}`,
   `.x-risu-pkb-facein svg{display:block;width:100%;height:100%;}`,
   `.x-risu-pkb-facetr img{object-fit:contain;object-position:50% 0;}`,
   `.x-risu-pkb-facemon img{transform:scale(1.55);transform-origin:50% 64%;}`,
@@ -132,6 +135,9 @@ export const CARD_CSS = [
   `.x-risu-pkb-badge{display:inline-block;flex:none;padding:0 5px;border-radius:4px;font-size:10px;line-height:16px;color:#fff;background:#d8434d;}`,
   `.x-risu-pkb-badgecls{color:#315a77;background:#e4edf4;box-shadow:inset 0 0 0 1px #a8bccc;}`,
   `.x-risu-pkb-sub{margin-top:2px;font-size:11px;color:#5d7486;}`,
+  `.x-risu-pkb-raid{letter-spacing:-1px;}`,
+  ...Object.entries(RAID_LOOKS).map(([kind, { band, edge }]) => `.x-risu-pkb-box.x-risu-pkb-raid${kind[0]}:not(.x-risu-pkb-l-locked):not(.x-risu-pkb-l-error)`
+    + `{--pkb-band:${band};--pkb-edge:${edge};border-color:${band};box-shadow:0 4px 0 ${edge};}`),
   `.x-risu-pkb-ended{display:inline-block;margin-top:6px;padding:0 8px;border-radius:999px;font-size:11px;line-height:18px;color:#7d5310;background:#fbf0d9;box-shadow:inset 0 0 0 1.5px #e0c48a;}`,
   // Poke Ball row
   `.x-risu-pkb-balls{display:flex;flex-wrap:nowrap;gap:4px;margin-top:7px;}`,
@@ -154,7 +160,7 @@ export const CARD_CSS = [
   // Tag battle partner: a small round face (navy ring) + one line
   `.x-risu-pkb-ally{display:flex;align-items:center;gap:5px;min-width:0;font-size:11.5px;line-height:1.3;color:#23435f;}`,
   `.x-risu-pkb-allyface{position:relative;flex:none;width:22px;height:22px;border:1.5px solid #23435f;border-radius:50%;overflow:hidden;background:#dbe8f2;}`,
-  `.x-risu-pkb-allyface > img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 0;image-rendering:pixelated;}`,
+  `.x-risu-pkb-allyface > img{display:block;width:100%;height:100%;margin:0;object-fit:cover;object-position:50% 0;image-rendering:pixelated;}`,
   `.x-risu-pkb-allyface svg{display:block;width:100%;height:100%;}`,
   `.x-risu-pkb-allyt{min-width:0;}`,
   `.x-risu-pkb-nw{white-space:nowrap;}`,
@@ -312,9 +318,19 @@ function btn(key, action, inner, { cls = '', label = '' } = {}) {
     + `${label ? ` aria-label="${esc(label)}" title="${esc(label)}"` : ''}>${inner}</button>`;
 }
 
+export function asOpened(spec, kind) {
+  if (kind !== 'single' || !spec) return spec;
+  const { double: _, partner: __, partners: ___, ...rest } = spec;
+  return rest;
+}
+
+const raidStars = spec => (Number.isInteger(spec?.raid) ? spec.raid : 0);
+
 function header(lang, spec, left, right = '', discardKey = null) {
-  return `<div class="x-risu-pkb-hd"><span class="x-risu-pkb-pb"></span><span class="x-risu-pkb-hdt">${esc(left)}</span>`
-    + (spec?.double ? `<span class="x-risu-pkb-dbl">${esc(say(lang, 'card.double'))}</span>` : '')
+  // a raid from the block: its stars in the chip (its partners make no double)
+  const chip = raidStars(spec) ? `<span class="x-risu-pkb-dbl x-risu-pkb-raid" aria-label="${esc(say(lang, 'card.raidStars', { n: raidStars(spec) }))}">${'★'.repeat(raidStars(spec))}</span>`
+    : spec?.double ? `<span class="x-risu-pkb-dbl">${esc(say(lang, 'card.double'))}</span>` : '';
+  return `<div class="x-risu-pkb-hd"><span class="x-risu-pkb-pb"></span><span class="x-risu-pkb-hdt">${esc(left)}</span>${chip}`
     + (right ? `<span class="x-risu-pkb-hdr">${esc(right)}</span>` : '')
     + (discardKey != null ? btn(discardKey, 'discard', ICON_X, { cls: 'x-risu-pkb-x', label: say(lang, 'card.discardLabel') }) : '') + '</div>';
 }
@@ -341,7 +357,9 @@ function titleName(spec, lang) {
 function partnerRow(view, lang) {
   const partner = view.spec?.partner;
   if (!partner) return '';
-  const who = [say(lang, 'card.partner'), partner.name].filter(Boolean).join(' ');
+
+  const names = view.spec.partners?.length > 1 ? view.spec.partners.map(p => p.name).filter(Boolean).join(', ') : partner.name;
+  const who = [say(lang, 'card.partner'), names].filter(Boolean).join(' ');
   const mons = partner.team.map(m => `<span class="x-risu-pkb-nw">${esc(`${speciesName(m.species, lang)} Lv${m.level}`)}</span>`).join(', ');
   return `<div class="x-risu-pkb-ally">${faceIn(trainerPicture(view.faces?.partner, partner.name), ALLY_IN, 'x-risu-pkb-allyface')}`
     + `<span class="x-risu-pkb-allyt"><span class="x-risu-pkb-nw">${esc(who)}</span><span class="x-risu-pkb-allysep"> · </span><span>${mons}</span></span></div>`;
@@ -359,8 +377,8 @@ function errorBox(errors, lang) {
   return `<div class="x-risu-pkb-err"><div class="x-risu-pkb-errh">${esc(say(lang, 'card.cannotOpen'))}</div>${items}</div>`;
 }
 
-const wrapCard = (state, look, inner, key = null) => `\n\n<div class="x-risu-pkb-card x-risu-pkb-s-${state}${key != null ? ` x-risu-pkbc-${safeKey(key)}` : ''}">`
-  + `<div class="x-risu-pkb-box x-risu-pkb-l-${look}">${inner}</div></div>\n\n`;
+const wrapCard = (state, look, inner, key = null, extra = '') => `\n\n<div class="x-risu-pkb-card x-risu-pkb-s-${state}${key != null ? ` x-risu-pkbc-${safeKey(key)}` : ''}">`
+  + `<div class="x-risu-pkb-box x-risu-pkb-l-${look}${extra}">${inner}</div></div>\n\n`;
 const tailBox = (key, inner) => `<div class="x-risu-pkb-tail x-risu-pkbt-${safeKey(key)}">${inner}</div>`;
 
 const note = n => (n ? `<div class="x-risu-pkb-note x-risu-pkb-note-${n.kind}">${esc(n.text).replaceAll('\n', '<br>')}</div>` : '');
@@ -375,6 +393,7 @@ export function renderCardTail(view, lang) {
   if (!view?.spec || errors.length) return errorBox(errors, lang);
   let act = '';
   let buttons = status !== 'done'; // a card that is not finished has the x in its header (renderBattleCard)
+  let lockedWhy = null;
   if (status === 'progress') {
     act = `<div class="x-risu-pkb-duo">${btn(key, 'resume', t('card.resume'))}`
       + `${btn(key, 'send', ICON_PLANE, { cls: 'x-risu-pkb-plane', label: say(lang, 'card.send') })}</div>`;
@@ -390,6 +409,8 @@ export function renderCardTail(view, lang) {
   } else if (status === 'locked') {
 
     act = view.leave ? btn(key, 'leave', t('card.open'), { cls: 'x-risu-pkb-sec' }) : '';
+
+    if (!view.leave) lockedWhy = { text: say(lang, 'card.oneBattle'), kind: 'info' };
   } else if (status === 'off') {
     buttons = false; // battles off in this chat: nothing to press
   } else {
@@ -409,7 +430,9 @@ export function renderCardTail(view, lang) {
         + `<div class="x-risu-pkb-warn">${t('card.retryWarn')}</div>`
         + `<div class="x-risu-pkb-duo">${btn(key, 'retryno', t('card.cancel'), { cls: 'x-risu-pkb-sec' })}${btn(key, 'retryok', t('card.retry'))}</div></div></div>`
       : '';
-  return (act ? `<div class="x-risu-pkb-act">${act}</div>` : '') + note(view.notice ?? (buttons && view.buttonsOff ? { text: buttonsOff(lang), kind: 'error' } : null)) + ask;
+
+  const raidOff = view.raidOff && status !== 'done' ? { text: say(lang, 'card.raidOff'), kind: 'info' } : null;
+  return (act ? `<div class="x-risu-pkb-act">${act}</div>` : '') + note(view.notice ?? (buttons && view.buttonsOff ? { text: buttonsOff(lang), kind: 'error' } : lockedWhy ?? raidOff)) + ask;
 }
 
 export function renderBattleCard(view, lang) {
@@ -451,14 +474,15 @@ export function renderBattleCard(view, lang) {
     info = titleRow(spec, lang) + subRow(spec, lang) + teamBalls(spec);
   } else {
     look = spec.wild ? 'wild' : 'trainer';
-    head = header(lang, spec, band(look, lang), '', discard);
+    head = header(lang, spec, band(raidStars(spec) ? 'raid' : look, lang), '', discard);
     face = opponentFace(view, lang);
     info = titleRow(spec, lang) + subRow(spec, lang) + teamBalls(spec);
   }
   const ally = partnerRow(view, lang);
   const body = `<div class="x-risu-pkb-bd${ally ? ' x-risu-pkb-bdally' : ''}">${face}<div class="x-risu-pkb-info">${info}</div>${ally}`
     + `${tailBox(key, renderCardTail({ ...view, status, errors }, lang))}</div>`;
-  return wrapCard(status, look, head + body, key);
+
+  return wrapCard(status, look, head + body, key, raidStars(spec) ? ` x-risu-pkb-raid${spec.raidRare ? 'r' : 'n'}` : '');
 }
 
 const ONE_LINE = `display:flex;align-items:center;gap:8px;box-sizing:border-box;max-width:470px;margin:6px 0 10px;padding:3px 6px 3px 10px;border-radius:0 7px 7px 0;font-family:${FONT};font-weight:400;font-size:12.5px;line-height:1.5;text-align:left;overflow-wrap:anywhere;`;

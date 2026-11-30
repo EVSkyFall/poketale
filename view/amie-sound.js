@@ -35,6 +35,20 @@ export const AMIE_SFX = Object.freeze({
   wind: { path: 'se/sparkle.wav', volume: 0.25, gap: 2000 }, // its second wind
 });
 
+export const FISH_SFX = Object.freeze({
+  cast: { path: 'se/pb_throw.wav', volume: 0.3, gap: 300 },
+  plop: { path: 'battle_anims/PRSFX- Splash.wav', volume: 0.2, gap: 300 }, // the bobber lands
+  nibble: { path: 'se/pb_bounce_1.wav', volume: 0.3, gap: 150 },
+  exclaim: { path: 'battle_anims/GEN8- Exclaim.wav', volume: 0.6, gap: 300, key: true },
+  hook: { path: 'battle_anims/PRSFX- Dive1.wav', volume: 0.3, gap: 200, key: true }, // a splash (the user's pick): 0.3 = about as loud as landed (measured)
+  tug: { path: 'se/pb_move.wav', volume: 0.2, gap: 350 },
+  away: { path: 'se/flee.wav', volume: 0.35, gap: 500, key: true }, // too soon / too late / it slipped away
+  broke: { path: 'se/hit_weak.wav', volume: 0.35, gap: 500, key: true },
+  landed: { path: 'battle_anims/PRSFX- Splash.wav', volume: 0.4, gap: 500, key: true },
+  item: { path: 'se/item_fanfare.wav', volume: 0.3, gap: 1000, key: true },
+});
+export const FISH_SOUNDS = Object.freeze(Object.keys(FISH_SFX));
+
 export const AMIE_MUSIC = Object.freeze({ room: 'menu', game: 'mystery_encounter_fun_and_games', training: 'menu' });
 /** Music volume (the battle's is 0.2): a quiet room */
 export const MUSIC_VOLUME = 0.12;
@@ -48,7 +62,7 @@ export const PET_SOUNDS = Object.freeze(['reward', 'tap', 'dislike', 'highFive',
   'bonus', 'tilePick', 'tileSwap', 'tileHome', 'timeUp', 'done', 'result', 'record']);
 export const TRAINING_SOUNDS = Object.freeze(['punch1', 'punch2', 'burst', 'found', 'effect', 'reset', 'wind']);
 
-export function amieSound(audio, { now = () => performance.now() } = {}) {
+export function amieSound(audio, { now = () => performance.now(), table = AMIE_SFX } = {}) {
   const off = () => !audio || audio.silent || audio.destroyed;
   const last = new Map(), recent = [];
   let playing = null;
@@ -56,19 +70,20 @@ export function amieSound(audio, { now = () => performance.now() } = {}) {
     get off() { return off(); },
     preload(names) {
       if (off()) return;
-      for (const path of new Set(names.map(name => AMIE_SFX[name]?.path).filter(Boolean))) {
+      for (const path of new Set(names.map(name => table[name]?.path).filter(Boolean))) {
         try { audio.load(path, false, 'sfx'); } catch { /* the view is gone */ }
       }
     },
     play(name) {
-      const sfx = AMIE_SFX[name];
+      const sfx = table[name];
       if (!sfx || off() || audio.suspended || audio.level?.('sfx') === 0) return false;
       const t = now();
       if (t - (last.get(name) ?? -Infinity) < sfx.gap) return false;
       while (recent.length && t - recent[0] >= BURST_MS) recent.shift();
       if (recent.length >= BURST && !sfx.key) return false;
       last.set(name, t); recent.push(t);
-      Promise.resolve(audio.play(sfx.path, sfx.rate ?? 1, sfx.volume, { kind: 'sfx' })).catch(() => {});
+
+      Promise.resolve(audio.play(sfx.path, sfx.rate ?? 1, sfx.volume, { kind: 'sfx', ...(sfx.ms ? { maxMs: sfx.ms } : {}) })).catch(() => {});
       return true;
     },
     music(place) {

@@ -82,7 +82,9 @@ export function attachExperience(sim, battle, spec, { exp: table, levelUp }) {
 	if (!levelUp) throw new Error('경험치를 쓰려면 레벨업 기술 표(options.levelUp)도 필요합니다');
 
 	const statExp = hasOneSpecial(battle.gen); // battles with one Special stat raise stat experience in place of EVs
-	const effort = formatRules(sim, battle.format).effort && (statExp || Array.isArray(table.effort));
+	const rules = formatRules(sim, battle.format);
+
+	const effort = (rules.effort || (rules.champions && spec.hiddenEffort === true)) && (statExp || Array.isArray(table.effort));
 
 	const era = spec.expShare === 'gen' ? { owned: spec.expShareOwned === true } : null;
 	const state = { sim, table, levelUp, effort, statExp, share: spec.expShare !== false, era, evolveGen: spec.genEvolve === true ? generationOf(ruleGen(spec)) : null, rate: spec.expRate ?? DEFAULT_EXP_RATE, faced: new Map(), awarded: new Set(), learnQueue: [],
@@ -150,7 +152,8 @@ function recordFacing(battle, state) {
 }
 
 function awardExperience(battle, state, foe) {
-	if (state.awarded.has(foe)) return;
+
+	if (battle.storyRaid || state.awarded.has(foe)) return;
 	state.awarded.add(foe);
 	recordFacing(battle, state);
 	const row = state.table.species[speciesOf(battle, foe).num];
@@ -249,7 +252,7 @@ function gainEffort(pokemon, base) {
 	const item = pokemon.item;
 	const gain = Object.fromEntries(STATS.map(s => [s, base[s] * (item === 'machobrace' ? 2 : 1)]));
 	if (POWER_ITEMS[item]) gain[POWER_ITEMS[item]] += POWER_ITEM_BONUS;
-	const evs = pokemon.set.evs;
+	const evs = pokemon.m.evs ?? pokemon.set.evs; // Champions: the stored EVs, not the stat points in the evs slot
 	let total = STATS.reduce((sum, s) => sum + (evs[s] || 0), 0);
 	const added = {};
 	for (const s of EFFORT_ORDER) {

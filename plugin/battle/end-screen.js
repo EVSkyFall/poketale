@@ -53,6 +53,12 @@ export const END_CSS = `
   @keyframes pkb-ok { 0% { opacity:0; transform:scale(.4); } 35% { opacity:1; transform:scale(1.15); } 70% { opacity:1; transform:none; } 100% { opacity:1; } }
   @keyframes pkb-shake { 0%,100% { translate:0; } 20% { translate:-3px; } 40% { translate:3px; } 60% { translate:-2px; } 80% { translate:2px; } }
   @media (prefers-reduced-motion: reduce) { .poke-battle .flying svg { animation-duration:.01s; } .poke-battle .shaking { animation:none; } }
+  /* A won Max Raid: the balls in the bag to throw (one each), then "don't catch" - the end screen's look */
+  .poke-battle .end.raidcatch { cursor:default; }
+  .poke-battle .end.raidcatch .btns { top:56%; width:clamp(220px, 62cqw, 560px); max-height:52%; overflow:auto; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr));
+    gap:clamp(8px, 1.8cqw, 16px); padding:4px; }
+  .poke-battle .end.raidcatch button.skip { grid-column:1 / -1; border-color:var(--navy); background:var(--paper); color:var(--navy); box-shadow:0 4px 0 var(--navy-dark); text-shadow:none; }
+  .poke-battle .end.raidcatch .count { opacity:.8; font-weight:600; }
 `;
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -77,6 +83,33 @@ export async function shake(button) {
   restart(button, 'shaking');
   await animationsDone(button);
   button.classList.remove('shaking');
+}
+
+export function mountRaidCatch(screen, { lang, balls = [], onPick = () => {} }) {
+  const end = document.createElement('div');
+  end.className = 'end raidcatch';
+  end.innerHTML = `<p class="word"></p><div class="btns"></div>`;
+  end.querySelector('.word').textContent = say(lang, balls.length ? 'end.raidBall' : 'end.raidNoBall');
+  const list = end.querySelector('.btns');
+  let done = false;
+  const pick = id => { if (done) return; done = true; onPick(id); };
+  for (const ball of balls) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.innerHTML = `<span></span><span class="count"></span>`;
+    button.firstChild.textContent = ball.name;
+    button.lastChild.textContent = `×${ball.n}`;
+    button.onclick = event => { event.stopPropagation(); pick(ball.id); };
+    list.append(button);
+  }
+  const skip = document.createElement('button');
+  skip.type = 'button';
+  skip.className = 'skip';
+  skip.textContent = say(lang, 'end.raidSkip');
+  skip.onclick = event => { event.stopPropagation(); pick(null); };
+  list.append(skip);
+  screen.append(end);
+  return { element: end, remove() { end.remove(); } };
 }
 
 export function mountEndScreen(screen, { outcome = '', caught = '', lang, retry = false, send = false, onChoice = () => {} }) {

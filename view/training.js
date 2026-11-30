@@ -1,7 +1,7 @@
 // Adapted from PlayNav (MIT). See THIRD-PARTY-NOTICES.md.
 // Copyright (c) 2026 poooooby, MIT License. See THIRD-PARTY-NOTICES.md.
 
-import { createCore, hangBlock, meterAxis, bagOf, BAG_IDS, BAG_SIZES, RESET_BAG, METER_MAX, METER_ORDER, statRoom } from '../story/training.mjs';
+import { createCore, meterAxis, bagOf, BAG_IDS, BAG_SIZES, RESET_BAG, METER_MAX, METER_ORDER, statRoom } from '../story/training.mjs';
 import { mountTrainingFrame } from './training-frame.js';
 import { mountFingerHint } from './finger-hint.js';
 import { closeWindow } from './frame-parts.js';
@@ -41,14 +41,16 @@ export class TrainingScreen {
     return front;
   }
 
-  async open({ mon, time = 'day', base, trainee, hung = null, energyMax, words, rng = () => Math.random(), notice = null, onChange = () => {}, onOpen = () => {} }) {
+  async open({ mon, time = 'day', base, trainee, hung = null, energyMax, words, meter = 'shown', rng = () => Math.random(), notice = null, onChange = () => {}, onOpen = () => {} }) {
     const s = this.scene;
     if (this.isOpen) throw new Error('Training screen already open');
     const front = await this.load(mon);
     amieTextures(s);
     hangTextures(s);
     this.isOpen = true;
-    Object.assign(this, { mon, base, words, energyMax, onChange, core: createCore({ trainee, hung, rng }), asset: front, hud: null });
+
+    const blind = meter !== 'shown';
+    Object.assign(this, { mon, base, words, energyMax, onChange, meterLook: meter, blind, core: createCore({ trainee, hung, rng, blind }), asset: front, hud: null });
     this.holdUntil = 0;
     const parent = s.options.parent, size = { width: parent.clientWidth, height: parent.clientHeight };
     const { w: W, h: H } = fieldFor(size.width, size.height), f = frameFor(size.width, size.height);
@@ -84,7 +86,7 @@ export class TrainingScreen {
     this.drawBag();
 
     const shown = this.core.bag && bagOf(this.core.bag.id)?.kind === 'stat' ? bagOf(this.core.bag.id).size : bagSize;
-    this.hud = mountTrainingFrame(parent, { f, words, stats: STATS, sizes: BAG_SIZES, size: shown, resetId: RESET_BAG,
+    this.hud = mountTrainingFrame(parent, { f, words: blind ? { ...words, resetNote: '' } : words, stats: STATS, sizes: BAG_SIZES, size: shown, resetId: RESET_BAG,
       colors: { ...Object.fromEntries(STATS.map(stat => [stat, css(STAT_COLORS[stat])])), reset: css(BAG_COLORS.reset) }, select: () => playSelect(s), notice,
       on: { back: () => this.back(), close: () => this.closeAll(), size: picked => { bagSize = picked; }, bag: id => this.pick(id), open: () => this.pickerState(),
         shut: () => this.guide() } });
@@ -180,10 +182,12 @@ export class TrainingScreen {
     for (const k of [0.25, 0.5, 0.75]) g.strokePoints(shape(() => METER_MAX * k), true);
     for (const stat of METER_ORDER) { const p = this.axisPoint(stat, m.r); g.lineBetween(m.x, m.y, p.x, p.y); }
     const axis = stat => meterAxis(this.base?.[stat] ?? 0, evs[stat]);
-    poly(shape(stat => axis(stat).base + axis(stat).effort), 0xffb84a, 0.85, 0xfff2c0);
+
+    const hidden = this.meterLook !== 'shown';
+    if (!hidden) poly(shape(stat => axis(stat).base + axis(stat).effort), 0xffb84a, 0.85, 0xfff2c0);
     poly(shape(stat => axis(stat).base), 0x9ad8ff, 0.9, null);
     // a stat that cannot rise any more: its name in yellow
-    for (const [stat, label] of this.meterLabels) label.setColor(statRoom(evs, stat) ? '#f8f8f8' : '#ffd84a');
+    for (const [stat, label] of this.meterLabels) label.setColor(hidden || statRoom(evs, stat) ? '#f8f8f8' : '#ffd84a');
     this.drawEnergy();
     this.drawEffect();
   }
@@ -282,7 +286,7 @@ export class TrainingScreen {
     const w = this.words, hung = this.core.bag, effect = this.core.trainee.effect;
     const about = (label, id) => (w.effect[id] ? { label, name: w.bag[id], text: w.effect[id], color: css(colorOf(id)), mark: bagOf(id).kind === 'soothing' ? 'heart' : 'star' } : null);
     this.hud.state({
-      blocked: id => !!hangBlock(this.core.evs, id),
+      blocked: id => !!this.core.blocked(id),
       replaced: hung && !BAG_IDS.includes(hung.id) ? w.replace({ bag: w.bag[hung.id] }) : null,
       about: [hung && about(w.hung, hung.id), effect && about(w.next, effect)].filter(Boolean),
     });
@@ -290,7 +294,7 @@ export class TrainingScreen {
   }
 
   pick(id) {
-    if (hangBlock(this.core.evs, id)) { playError(this.scene); return; }
+    if (this.core.blocked(id)) { playError(this.scene); return; }
     this.play(this.core.hang(id));
     this.guide();
   }
@@ -416,7 +420,7 @@ export class TrainingScreen {
           burst = true;
           this.burstBag();
           this.sound.play('reset');
-          this.talk(w.reset, 2.2);
+          if (!this.blind) this.talk(w.reset, 2.2); // Champions: the hidden EVs - no words
           this.meterPulse();
           break;
         case 'effect':
@@ -505,6 +509,7 @@ export class TrainingScreen {
 
   meterPulse() {
     this.drawMeter();
+    if (this.meterLook !== 'shown') return; // Champions: nothing on the meter rose
     const m = this.meterAt;
     this.burstAt('spark', 3, m.x, m.y, { rise: 0.6, scale: 1 });
   }
@@ -565,3 +570,4 @@ export class TrainingScreen {
     }
   }
 }
+

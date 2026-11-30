@@ -1,8 +1,8 @@
-import { MAX_LEVEL, STATUS_IDS, DYNAMAX_LEVEL_MAX } from './mon.mjs';
+import { MAX_LEVEL, STATUS_IDS, DYNAMAX_LEVEL_MAX, STATS } from './mon.mjs';
 import { isCustomItem, customText } from '../story/custom-items.mjs';
 import { friendshipLocked } from './friendship.mjs';
 import { ERA_GIMMICK_MODES } from './era-gimmicks.mjs';
-import { GEN_GIMMICKS, formatGenOf, isChampions } from './generation.mjs';
+import { GEN_GIMMICKS, formatGenOf, isChampions, isGimmickList } from './generation.mjs';
 import { isStatExpTable, STAT_EXP_MAX } from './stat-exp.mjs';
 
 export function engineMember(mon, customItems = null) {
@@ -26,6 +26,7 @@ export function engineMember(mon, customItems = null) {
 	if (mon.counts) member.counts = { ...mon.counts };
 
 	if (mon.statExp) member.statExp = { ...mon.statExp };
+	if (mon.abilitySlot) member.abilitySlot = mon.abilitySlot;
 	return member;
 }
 
@@ -48,9 +49,12 @@ const isCount = value => Number.isFinite(value) && value >= 0;
 export function checkSpec(dex, spec) {
 
 	const uidsOf = { p1: new Set(), p2: new Set() };
-	for (const [key, half] of [['p1', 'p1'], ['p2', 'p2'], ['partner', 'p1'], ['foePartner', 'p2']]) {
+
+	const seats = [['p1', 'p1'], ['p2', 'p2'], ...(Array.isArray(spec?.partner) ? spec.partner.map((_, i) => [['partner', i], 'p1']) : [['partner', 'p1']]), ['foePartner', 'p2']];
+	for (const [at, half] of seats) {
+		const [key, index] = Array.isArray(at) ? at : [at, null];
 		if (key.length > 2 && spec?.[key] === undefined) continue;
-		const team = spec?.[key]?.team;
+		const team = (index === null ? spec?.[key] : spec[key][index])?.team;
 		if (!Array.isArray(team) || !team.length) throw new Error(`${key}: 팀이 비었습니다`);
 		const uids = uidsOf[half];
 		team.forEach((member, i) => {
@@ -73,6 +77,10 @@ export function checkSpec(dex, spec) {
 			if (!STATUS_IDS.has(member.status || '')) fail('status', member.status, `${[...STATUS_IDS].filter(Boolean).join('·')} 중 하나`);
 
 			if (member.statExp !== undefined && !isStatExpTable(member.statExp)) fail('statExp', member.statExp, `6 능력치 0~${STAT_EXP_MAX} 정수`);
+
+			if (member.points !== undefined && !(member.points && typeof member.points === 'object' && Object.entries(member.points).every(([stat, n]) => STATS.includes(stat) && Number.isInteger(n) && n >= 0))) {
+				fail('points', member.points, '능력 이름과 0 이상 정수');
+			}
 			if (member.sleepTurns !== undefined && !(Number.isInteger(member.sleepTurns) && member.sleepTurns >= 1)) fail('sleepTurns', member.sleepTurns, '1 이상 정수');
 		});
 	}
@@ -84,8 +92,12 @@ export function checkSpec(dex, spec) {
 		if (formatGen < 9 && spec.formGen !== formatGen) throw new Error(`formGen: ${formatGen}세대 형식에는 ${formatGen} 이어야 합니다 (${spec.formGen})`);
 	}
 
+	if (spec?.hiddenEffort != null && spec.hiddenEffort !== true) throw new Error(`hiddenEffort: true 이거나 없어야 합니다 (${JSON.stringify(spec.hiddenEffort)})`);
 	if (spec?.genEvolve != null && spec.genEvolve !== true) throw new Error(`genEvolve: true 이거나 없어야 합니다 (${JSON.stringify(spec.genEvolve)})`);
 	if (spec?.expShareOwned != null && spec.expShareOwned !== true) throw new Error(`expShareOwned: true 이거나 없어야 합니다 (${JSON.stringify(spec.expShareOwned)})`);
+
+	for (const field of ['gimmicksOpen', 'myGimmicks']) if (spec?.[field] != null && !isGimmickList(spec[field])) throw new Error(`${field}: 기믹 이름 목록이어야 합니다 (${JSON.stringify(spec[field])})`);
+	if (spec?.megaFree != null && spec.megaFree !== true) throw new Error(`megaFree: true 이거나 없어야 합니다 (${JSON.stringify(spec.megaFree)})`);
 
 	if (spec?.eraGimmicks != null && !ERA_GIMMICK_MODES.includes(spec.eraGimmicks)) {
 		throw new Error(`eraGimmicks: ${ERA_GIMMICK_MODES.join('·')} 중 하나여야 합니다 (${JSON.stringify(spec.eraGimmicks)})`);

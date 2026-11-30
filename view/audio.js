@@ -1,5 +1,5 @@
 // from pokerogue src/audio/audio-manager.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/audio/background-music.ts @ 7d7da4a8 (AGPL-3.0-only)
 
 import { battleMusic, bgmKey, loopPoint, victoryMusic } from './bgm.js';
@@ -180,7 +180,7 @@ export class BattleAudio {
     const voice = kind === 'cry' && this.voicePacks && path.startsWith('cry/'), file = voice ? path.replace(/#\d+$/, '') : path;
     const url = this.assets.url(`audio/${file}`), route = this.assets.route;
     const ways = [...(voice ? ['pack'] : []), ...(route ? route.order(url) : ['direct'])];
-    let finished = false, sourcedNow;
+    let finished = false, unavailable = false, sourcedNow;
     const sourced = new Promise(resolve => { sourcedNow = resolve; }); // an address is set, or none will be
     const ready = new Promise(resolve => {
       const done = () => {
@@ -195,6 +195,7 @@ export class BattleAudio {
         if (this.destroyed) return; // destroy empties the element (its error lands here)
         const way = left.shift();
         if (!way) {
+          unavailable = true;
           if (!finished) { this.diagnostics.push(`Audio unavailable: ${path}`); done(); }
           sourcedNow(); return;
         }
@@ -221,8 +222,18 @@ export class BattleAudio {
       this.pendingLoads.add(done);
       next();
     });
-    this.sounds.set(path, { audio, ready, sourced });
+    this.sounds.set(path, { audio, ready, sourced, unavailable: () => unavailable });
     return { audio, ready };
+  }
+
+  async prefetch(path) {
+    const had = this.sounds.has(path), sound = this.load(path);
+    if (sound === SILENT) return true;
+    const audio = await sound.ready;
+    if (audio.readyState >= 2 && !audio.error) return true;
+    const entry = this.sounds.get(path);
+    if (!had && !this.destroyed && entry?.audio === audio && entry.unavailable()) this.sounds.delete(path);
+    return false;
   }
 
   async preload(mons) {

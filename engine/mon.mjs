@@ -98,9 +98,11 @@ const requiredItems = species => species.requiredItems ?? (species.requiredItem 
 
 export const OLDER_FORM_ITEMS = Object.freeze({ 'Giratina-Origin': Object.freeze(['Griseous Orb']) });
 
-export function formItems(dex, species, gen = null) {
+const isGimmickItem = (dex, name) => { const item = dex.items.get(name); return !!item.megaStone || !!item.zMove; };
+
+export function formItems(dex, species, gen = null, { gimmickItems = false } = {}) {
 	if (!gen) return [...requiredItems(species), ...(OLDER_FORM_ITEMS[species.name] ?? [])];
-	return requiredItems(dex.mod(`gen${gen}`).species.get(species.name)).filter(name => inGen(dex, 'items', name, gen));
+	return requiredItems(dex.mod(`gen${gen}`).species.get(species.name)).filter(name => (gimmickItems && isGimmickItem(dex, name)) || inGen(dex, 'items', name, gen));
 }
 
 export function formItemMissing(dex, species, gen = null) {
@@ -117,41 +119,49 @@ function formGimmick(species) {
 	return teraForm(species) ? 'tera' : null;
 }
 
-export function formGimmickMissing(dex, species, gen = null) {
-	const gimmick = gen ? formGimmick(dex.species.get(species)) : null;
-	return gimmick && !genHas(gen, gimmick) ? gimmick : null;
+export function formGimmickMissing(dex, species, gen = null, open = null) {
+	const form = dex.species.get(species);
+	if (!Array.isArray(open)) {
+		const gimmick = gen ? formGimmick(form) : null;
+		return gimmick && !genHas(gen, gimmick) ? gimmick : null;
+	}
+	const gimmick = formGimmick(form);
+	if (!gimmick) return null;
+	const byMove = form.requiredMove && Number.isInteger(gen) && dex.moves.get(form.requiredMove).gen > gen;
+	return open.includes(gimmick) && !byMove ? null : gimmick;
 }
 
 const engineMade = species => species.isPrimal || species.forme === 'Crowned';
 
-export function heldItemForm(dex, set, { own = true, gen = null, status = '', writtenForms = true } = {}) {
-	if (!writtenForms) return itemNeededForm(dex, set);
+export function heldItemForm(dex, set, { own = true, gen = null, status = '', writtenForms = true, open = null, slot = null } = {}) {
+	if (!writtenForms) return itemNeededForm(dex, set, slot);
 	const item = toID(set.item);
-	const holds = form => formItems(dex, form, gen).some(name => toID(name) === item);
+	const rows = { gimmickItems: Array.isArray(open) };
+	const holds = form => formItems(dex, form, gen, rows).some(name => toID(name) === item);
 	const written = dex.species.get(set.species);
 	const out = { ...set };
 	let species = written;
 	if (status === 'frz' && written.name === 'Shaymin-Sky') species = dex.species.get('Shaymin');
-	if (species.name === 'Terapagos-Terastal' || formGimmickMissing(dex, species, gen)) species = battleOnlyBase(dex, species);
+	if (species.name === 'Terapagos-Terastal' || formGimmickMissing(dex, species, gen, open)) species = battleOnlyBase(dex, species);
 	if (species.battleOnly) {
 		const needs = requiredItems(species);
 		if (needs.length && !holds(species) && !own) out.item = needs[0];
-		return asForm(out, written, engineMade(species) && (holds(species) || !own) ? battleOnlyBase(dex, species) : species);
+		return asForm(out, written, engineMade(species) && (holds(species) || !own) ? battleOnlyBase(dex, species) : species, slot);
 	}
 	const base = dex.species.get(species.baseSpecies);
 	const forms = [base, ...(base.otherFormes ?? []).map(name => dex.species.get(name))].filter(form => !form.battleOnly);
 	const byMove = forms.find(form => form.requiredMove);
-	if (byMove) return asForm(out, written, (set.moves ?? []).some(move => toID(move) === toID(byMove.requiredMove)) ? byMove : base);
+	if (byMove) return asForm(out, written, (set.moves ?? []).some(move => toID(move) === toID(byMove.requiredMove)) ? byMove : base, slot);
 	const byItem = item && forms.find(holds);
-	if (byItem) return asForm(out, written, byItem);
-	if (!requiredItems(species).length) return asForm(out, written, species);
-	const made = formItems(dex, species, gen);
-	if (!made.length) return asForm(out, written, base);
+	if (byItem) return asForm(out, written, byItem, slot);
+	if (!requiredItems(species).length) return asForm(out, written, species, slot);
+	const made = formItems(dex, species, gen, rows);
+	if (!made.length) return asForm(out, written, base, slot);
 	if (!own) out.item = made[0];
-	return asForm(out, written, species);
+	return asForm(out, written, species, slot);
 }
 
-function itemNeededForm(dex, set) {
+function itemNeededForm(dex, set, slot = null) {
 	const item = toID(set.item);
 	const holds = form => requiredItems(form).some(name => toID(name) === item);
 	const written = dex.species.get(set.species);
@@ -159,13 +169,16 @@ function itemNeededForm(dex, set) {
 	const species = written.battleOnly ? battleOnlyBase(dex, written) : written;
 	const base = dex.species.get(species.baseSpecies);
 	const forms = [base, ...(base.otherFormes ?? []).map(name => dex.species.get(name))].filter(form => !form.battleOnly);
-	return asForm({ ...set }, written, (item && forms.find(holds)) || (requiredItems(species).length ? base : species));
+	return asForm({ ...set }, written, (item && forms.find(holds)) || (requiredItems(species).length ? base : species), slot);
 }
 
-function asForm(out, written, form) {
+export const abilitySlotOf = (species, ability, kept = null) => (kept && !species.abilities[kept] ? kept
+	: Object.keys(species.abilities).find(key => toID(species.abilities[key]) === toID(ability)));
+
+function asForm(out, written, form, kept = null) {
 	if (form.name !== written.name) {
 		out.species = form.name;
-		const slot = Object.keys(written.abilities).find(key => toID(written.abilities[key]) === toID(out.ability));
+		const slot = abilitySlotOf(written, out.ability, kept && form.abilities[kept] ? kept : null);
 		if (slot) out.ability = form.abilities[slot] ?? form.abilities[0];
 	}
 	if (form.requiredTeraType) out.teraType = form.requiredTeraType;

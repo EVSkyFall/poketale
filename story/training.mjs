@@ -3,7 +3,7 @@
 // Copyright (c) 2026 poooooby, MIT License. See THIRD-PARTY-NOTICES.md.
 
 import { STATS } from '../engine/mon.mjs';
-import { DEFAULT_FORMAT, formatRules, ruleFormat } from '../engine/rules.mjs';
+import { DEFAULT_FORMAT, formatRules } from '../engine/rules.mjs';
 import { EV_STAT_MAX, EV_TOTAL_MAX } from './rules.mjs';
 import { STAT_EXP_MAX, statExpOf, statExpNow, evsWithStatExp, gainStatExp, vitaminWorks, vitaminGain } from '../engine/stat-exp.mjs';
 import { canPet, enjoymentOf, setEnjoyment, friendshipFor, ENJOY_STEP, FRIENDSHIP_PER_STEP } from './amie.mjs';
@@ -192,7 +192,7 @@ const SECOND_WIND_AFTER_BAG = 0.5;
 
 export const REST_BAGS = Object.freeze([3, 5]);
 
-export function createCore({ trainee, hung = null, rng = Math.random }) {
+export function createCore({ trainee, hung = null, rng = Math.random, blind = false }) {
   let now = trainee;
   let bag = isHungBag(hung) ? { id: hung.id, hits: hung.hits, needed: bagOf(hung.id).hits } : null;
   let wind = false, resting = false, lastTap = -Infinity;
@@ -203,8 +203,9 @@ export function createCore({ trainee, hung = null, rng = Math.random }) {
     bag = { id, hits: 0, needed: bagOf(id).hits };
     return { type: 'hang', id, needed: bag.needed, hits: 0, ...extra };
   };
+  const blocked = id => (blind && bagOf(id) ? null : hangBlock(now.evs, id));
   const hangNow = (id, extra) => {
-    const why = hangBlock(now.evs, id);
+    const why = blocked(id);
     return why ? { type: 'refuse', id, why } : put(id, extra);
   };
   const burst = () => {
@@ -214,7 +215,7 @@ export function createCore({ trainee, hung = null, rng = Math.random }) {
     bag = null;
     const events = [{ ...out.event, evs: { ...now.evs }, energy: now.energy }];
     wind = rng() < SECOND_WIND_AFTER_BAG;
-    if (bagOf(id).kind === 'stat' && !hangBlock(now.evs, id)) events.push(hangNow(id, { again: true }));
+    if (bagOf(id).kind === 'stat' && !blocked(id)) events.push(hangNow(id, { again: true }));
     if (wind) events.push({ type: 'wind' });
     toRest ??= roll(REST_BAGS);
     if (--toRest <= 0) {
@@ -240,6 +241,8 @@ export function createCore({ trainee, hung = null, rng = Math.random }) {
     get energy() { return now.energy; },
     get wind() { return wind; },
     get resting() { return resting; },
+
+    blocked,
     cleared,
     hang(id) {
       if (resting) return [{ type: 'refuse', id, why: 'resting' }];
@@ -267,9 +270,10 @@ export function createCore({ trainee, hung = null, rng = Math.random }) {
 
 export const effortOn = (sim, format = DEFAULT_FORMAT) => formatRules(sim, format).effort;
 
-export function trainBlock(mon, ctx, locked = false) {
+export function trainBlock(mon, locked = false) {
   if (locked) return 'battle';
   if (!canPet(mon)) return 'fainted';
-  if (!effortOn(ctx.sim, ruleFormat(ctx.rule))) return 'noEffort';
   return null;
 }
+
+export const meterShown = (sim, format = DEFAULT_FORMAT) => (formatRules(sim, format).champions ? 'frame' : 'shown');

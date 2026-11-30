@@ -1,4 +1,4 @@
-import { DEFAULT_FORMAT, DEFAULT_GEN, doublesFormat, multiFormat, formatRules, hasDoubles } from './rules.mjs';
+import { DEFAULT_FORMAT, DEFAULT_GEN, doublesFormat, multiFormat, formatRules, hasDoubles, pointEvs } from './rules.mjs';
 import { installExtensions, extensionResults } from './extensions.mjs';
 import { completeSet, heldItemForm, gmaxFactor, withDynamaxLevel, hasOneSpecial } from './mon.mjs';
 import { levelUpAt } from './levelup.mjs';
@@ -8,10 +8,14 @@ import { ruleGen, generationOf } from './generation.mjs';
 import { checkSpec } from './input.mjs';
 import { startsFainted } from './initial-state.mjs';
 import { countsResult } from './counts.mjs';
+import { RAID, raidFormat, checkRaid, raidPartners, ownerSlots } from './raid.mjs';
 
 // Format defaults and HP, PP and EV rules live in engine/rules.mjs
 export { DEFAULT_FORMAT, MAINLINE_FORMAT, CHAMPIONS_FORMAT, doublesFormat, multiFormat, hasDoubles } from './rules.mjs';
 export { winnerSide } from './winner.mjs';
+export { raidFormat } from './raid.mjs';
+
+const openFor = (spec, key) => (!Array.isArray(spec.gimmicksOpen) ? null : key === 'p1' && Array.isArray(spec.myGimmicks) ? spec.myGimmicks : spec.gimmicksOpen);
 
 export function createStoryBattle(sim, given, options = {}) {
 
@@ -22,29 +26,32 @@ export function createStoryBattle(sim, given, options = {}) {
 
 	const { gen } = formatRules(sim, format).dex;
 	const battle = new sim.Battle({
-		formatid: shape.kind === 'multi' ? multiFormat(sim, format) : shape.kind === 'double' ? doublesFormat(format) : format,
+		formatid: shape.kind === 'raid' ? raidFormat(sim, format) : shape.kind === 'multi' ? multiFormat(sim, format) : shape.kind === 'double' ? doublesFormat(format) : format,
 		seed: given.seed,
 		send: given.send,
 	});
 
-	const context = { spec: given, options, seats: shape.seats, sets: {}, whole: {} };
+	const context = { spec: given, options, seats: shape.seats, sets: {}, whole: {}, raid: shape.kind === 'raid' ? { stars: given.raid.stars, slots: shape.slots, ...(shape.owners ? { owners: shape.owners } : {}) } : null };
 	installExtensions(sim, battle, 'create', context);
 
 	const rng = new sim.PRNG(given.seed);
 
-	const gmax = formatRules(sim, battle.format).champions ? set => set : set => gmaxFactor(sim.Dex, set);
+	const { champions } = formatRules(sim, battle.format);
+	const gmax = champions ? set => set : set => gmaxFactor(sim.Dex, set);
 
 	const movesUpTo = gen < DEFAULT_GEN ? gen : null;
 
 	const lift = (set, m) => (hasOneSpecial(gen) && m.statExp ? { ...set, evs: evsWithStatExp(set.evs, m.statExp) } : set);
 
-	const complete = (m, key) => lift(completeSet(sim.Dex, m.set, rng, { levelUp: levelUpAt(options.levelUp, key === 'p1' ? m.learnGen : movesUpTo), label: m.uid, tera: !m.noTera,
-		...(hasOneSpecial(gen) ? { oneSpecial: true } : {}), ...((key === 'p2' || key === 'p4' || key === 'waiting') && movesUpTo ? { movesUpTo } : {}) }), m);
+	const points = (set, m) => (champions ? { ...set, evs: pointEvs(m.points) } : set);
+
+	const complete = (m, key) => points(lift(completeSet(sim.Dex, m.set, rng, { levelUp: levelUpAt(options.levelUp, key === 'p1' ? m.learnGen : movesUpTo), label: m.uid, tera: !m.noTera,
+		...(hasOneSpecial(gen) ? { oneSpecial: true } : {}), ...((key === 'p2' || key === 'p4' || key === 'waiting') && movesUpTo ? { movesUpTo } : {}) }), m), m);
 	for (const [key, seat] of Object.entries(shape.seats)) {
 		context.sets[key] = seat.team.map(m => complete(m, key));
 
 		const team = context.sets[key].map((set, i) => heldItemForm(sim.Dex, gmax(withDynamaxLevel(set, key === 'p1')),
-			{ own: key === 'p1', status: seat.team[i].status, gen: generationOf(ruleGen(given)), writtenForms: !!given.writtenForms }));
+			{ own: key === 'p1', status: seat.team[i].status, gen: generationOf(ruleGen(given)), writtenForms: !!given.writtenForms, open: openFor(given, key), slot: seat.team[i].abilitySlot ?? null }));
 
 		const era = team.map(set => eraSet(gen, set));
 		if (era.some((set, i) => set !== team[i])) context.whole[key] = team;
@@ -59,6 +66,21 @@ export function createStoryBattle(sim, given, options = {}) {
 const able = team => team.filter(member => !startsFainted(member)).length;
 
 export function battleShape(spec) {
+
+	if (spec.raid) {
+		checkRaid(spec);
+		const partners = raidPartners(spec);
+		if (!partners.length) return { kind: 'raid', slots: Math.max(1, Math.min(spec.raid.slots ?? RAID.slots.value, able(spec.p1.team))), seats: { p1: spec.p1, p2: spec.p2 } };
+
+		const teams = [spec.p1.team, ...partners.map(partner => partner.team.map(member => ({ ...member, partner: partner.name })))];
+		const counts = ownerSlots(partners.length).map((n, k) => Math.min(n, able(teams[k])));
+		counts[0] = Math.max(1, counts[0]);
+		const ables = teams.map(team => team.filter(member => !startsFainted(member)));
+		const starters = counts.flatMap((n, k) => ables[k].slice(0, n));
+		const team = [...starters, ...ables.flatMap((list, k) => list.slice(counts[k])), ...teams.flatMap(list => list.filter(startsFainted))];
+		const owners = counts.flatMap((n, k) => Array(n).fill(k ? partners[k - 1].name : null)); // each slot's trainer: null = me
+		return { kind: 'raid', slots: owners.length, owners, seats: { p1: { ...spec.p1, team }, p2: spec.p2 } };
+	}
 	if ((spec.partner || spec.foePartner) && !spec.double) throw new Error('태그배틀(partner)·상대 둘(foePartner)은 더블배틀(double)에서만 됩니다');
 
 	const double = spec.double && hasDoubles(spec.formatid || DEFAULT_FORMAT);
@@ -135,7 +157,7 @@ function resultMon(sim, p) {
 		nature: p.m.start.whole?.nature ?? p.set.nature,
 		ivs: { ...(p.m.start.whole?.ivs ?? p.set.ivs) },
 
-		evs: { ...p.set.evs },
+		evs: { ...(p.m.evs ?? p.set.evs) }, // the stored EVs (under Champions the evs slot holds the stat points)
 		gender: p.m.start.whole?.gender ?? p.gender,
 		shiny: !!p.set.shiny,
 

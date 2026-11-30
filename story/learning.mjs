@@ -1,5 +1,5 @@
 import { ruleValues } from './setting-changes.mjs';
-import { MACHINE_STANDARDS, regionStandard } from './machine-standards.mjs';
+import { MACHINE_STANDARDS, regionStandard, originStandard } from './machine-standards.mjs';
 import { discWorld } from './compat-world.mjs';
 import { earnedBadges, badgeById, recordOf } from './badges.mjs';
 import { DEFAULT_GEN } from '../engine/rules.mjs';
@@ -9,8 +9,10 @@ const genOrNull = gen => (Number.isInteger(gen) ? gen : null);
 
 export const placeGen = (ctx, region) => gameGen(ctx, region) ?? genOrNull(ctx?.formGen);
 
-const gameGen = (ctx, region) =>
-  MACHINE_STANDARDS[regionStandard(region ?? null, discWorld(ctx?.world ?? null, genOrNull(ctx?.formGen) ?? DEFAULT_GEN, ctx?.battleRule ?? null))]?.gen ?? null;
+const gameGen = (ctx, region) => {
+  const world = discWorld(ctx?.world ?? null, genOrNull(ctx?.formGen) ?? DEFAULT_GEN, ctx?.battleRule ?? null);
+  return MACHINE_STANDARDS[(ruleValues(ctx).metOrigin011 ? originStandard : regionStandard)(region ?? null, world)]?.gen ?? null;
+};
 
 const hereGen = ctx => placeGen(ctx, ctx?.status?.region ?? null);
 

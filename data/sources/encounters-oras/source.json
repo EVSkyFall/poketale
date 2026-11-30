@@ -1,0 +1,30 @@
+{
+  "game": "Omega Ruby / Alpha Sapphire (story/machine-standards.mjs oras)",
+  "pkhex": {
+    "repository": "https://github.com/kwsch/PKHeX",
+    "commit": "6c9583883c7551ac74a4b74180cead249d4277b8",
+    "path": "PKHeX.Core/Resources",
+    "license": "GPL-3.0 (PKHeX 저장소) - 우리 AGPL-3.0 와 함께 쓸 수 있음. 게임에서 뽑은 만남 표·장소 이름 글만 쓰고 PKHeX 코드는 쓰지 않음 (풀기는 tools/build-encounters.mjs)"
+  },
+  "shared": "장소 이름 글이나 PokeAPI encounter_slots·location_areas·locations·encounter_condition_values·location_names.en 는 낚시 원본(data/sources/fishing, 같은 커밋)을 같이 씀",
+  "files": [
+    "slots.csv"
+  ],
+  "sha256": {
+    "slots.csv": "acccad16298ecd74b1724da30d1d8d6746fadedb1b527284ae74cd502bfb3658"
+  },
+  "derived": {
+    "slots.csv": {
+      "from": [
+        "legality/wild/Gen6/encounter_or.pkl",
+        "legality/wild/Gen6/encounter_as.pkl"
+      ],
+      "sha256_of_source": {
+        "legality/wild/Gen6/encounter_or.pkl": "2de26987041c94c0e6723e7b7a7093c6d2f3f93283d8a2e51610077873b33fbc",
+        "legality/wild/Gen6/encounter_as.pkl": "76435b4e70befeefe3de53e5802731347290f2a5e22c48d8a2a144d702178dd9"
+      },
+      "rule": "PKHeX BinLinker 묶음을 tools/build-encounters.mjs (decodeOras) 로 풀어 칸 값 그대로 CSV 로 (표준 지역(41칸)만 - 무리·바위깨기 뺌, 빈 칸(종 0) 뺌, 두 판에 같은 줄은 versions \"or|as\" 한 줄)"
+    }
+  },
+  "normalization": "UTF-8, CRLF normalized to LF before hashing"
+}

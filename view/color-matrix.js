@@ -1,5 +1,5 @@
 // from pokerogue src/pipelines/field-sprite.ts (onBind uniforms; flushed per object there, per matrix change here) @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 
 export const COLOR_MATRIX_PIPELINE = 'SpriteColorMatrix';
 /** Phaser ColorMatrix.brightness(0): color to black, alpha kept */
@@ -53,10 +53,13 @@ function pipelineClass(Phaser) {
     onBind(gameObject) {
       super.onBind();
       const matrix = gameObject.pipelineData.colorMatrix, shader = this.currentShader;
-      if (shader !== this.matrixShader || !sameMatrix(matrix, this.batchMatrix)) this.flush();
+      if (shader === this.matrixShader && sameMatrix(matrix, this.batchMatrix)) return; // the shader already holds these values
+      this.flush();
       this.set1fv('uColorMatrix', matrix);
       this.batchMatrix = matrix; this.matrixShader = shader;
     }
+
+    restoreContext() { super.restoreContext(); this.batchMatrix = this.matrixShader = null; }
   };
 }
 
@@ -66,7 +69,9 @@ export function rendererConfig(Phaser) {
 
 export const matrixData = matrix => Float32Array.from(matrix, (v, i) => (i % 5 === 4 ? v / 255 : v));
 
-export function setColorMatrix(sprite, matrix) {
-  if (!matrix) { sprite.resetPipeline(true); return sprite; }
-  return sprite.setPipeline(COLOR_MATRIX_PIPELINE, { colorMatrix: matrixData(matrix) });
+export function setColorMatrixData(sprite, data) {
+  if (!data) { sprite.resetPipeline(true); return sprite; }
+  return sprite.setPipeline(COLOR_MATRIX_PIPELINE, { colorMatrix: data });
 }
+
+export function setColorMatrix(sprite, matrix) { return setColorMatrixData(sprite, matrix ? matrixData(matrix) : null); }

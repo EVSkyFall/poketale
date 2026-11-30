@@ -1,5 +1,5 @@
 // from pokerogue src/phases/enemy-command-phase.ts, src/field/pokemon.ts (getNextMove, getNextTargets), src/field/trainer.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 
 import { genHas } from '../engine/generation.mjs';
 import { snapshot, restore, rolloutMove, tryChoice, applyGimmick, atSlot, activeMaxMove } from './engine-copy.js';
@@ -44,7 +44,8 @@ export function createEnemyAI(sim, options = {}) {
 
   const partnerOpts = settle({ ...opts, trainer: true, boss: false, bossTrainer: false, bossPokemon: false, healItems: false,
     tera: undefined, dynamax: false, difficulty: policy.partner.difficulty });
-  const optsOf = sideId => (sideId === 'p3' ? partnerOpts : opts);
+
+  const optsOf = (sideId, battle) => (sideId === 'p3' || (sideId === 'p1' && battle?.storyRaid) ? partnerOpts : opts);
 
   const states = new WeakMap();
   const fresh = () => ({ switchCounter: 0, itemsLeft: null });
@@ -73,7 +74,7 @@ export function createEnemyAI(sim, options = {}) {
     const request = liveSide.activeRequest;
     if (!request || request.wait) throw new Error(`${sideId}: 기다리는 중인 요청에는 AI 를 부르지 않는다`);
     if (request.teamPreview) return 'default';
-    const half = halfOf(battle, sideId), state = stateOf(battle, half), seatOpts = optsOf(sideId), twin = twinSeat(liveSide);
+    const half = halfOf(battle, sideId), state = stateOf(battle, half), seatOpts = optsOf(sideId, battle), twin = twinSeat(liveSide);
     const plan = healPlan(sideId, liveSide, twin);
     if (plan && state.itemsLeft === null) state.itemsLeft = plan.count; // initial count (start value, independent of decisions)
     const forced = !!request.forceSwitch, turns = heldOf(battle);
@@ -148,6 +149,8 @@ function openDecision(sim, battle, sideId, request, liveSide, opts, problems) {
     rng: createRng(deriveSeed('ai', ...seed)),
     rolls: new Map(),
     scenes: new Map(), // forms to score, by field position (after the gimmick: gimmickScene)
+
+    raid: liveSide.n === 1 && battle.storyRaid ? battle.storyRaid : null,
     close() {
       probe.destroy();
       for (const scene of ctx.scenes.values()) if (scene.battle !== probe) scene.battle.destroy();
@@ -175,10 +178,34 @@ function decide(ctx, start, plan, given, used) {
     if (/ zmove$/.test(info.choice)) turn.zUsed = true;
     state = partState(state, info.choice);
   }
-  const choice = slots.at(-1).choice === 'default' ? 'default' : turn.parts.join(', ');
-  const info = count === 1 ? slots[0] : { kind: 'double', choice, slots };
+  let choice = slots.at(-1).choice === 'default' ? 'default' : turn.parts.join(', ');
+  const extras = choice !== 'default' && !request.forceSwitch ? raidExtras(ctx, turn) : [];
+  if (extras.length) choice = [choice, ...extras.map(extra => extra.choice)].join(', ');
+  const info = count === 1 ? (extras.length ? { ...slots[0], choice, extras } : slots[0]) : { kind: 'double', choice, slots, ...(extras.length ? { extras } : {}) };
   // parts: what changes the AI state once accepted (none for a forced switch)
   return { info, parts: request.forceSwitch ? null : turn.parts, gimmickUsed: turn.gimmickUsed, zUsed: turn.zUsed };
+}
+
+function raidExtras(ctx, turn) {
+  const { raid } = ctx;
+  if (!raid || raid.actions <= 1) return [];
+  const seat = seatOf(ctx, 0, turn);
+  if (!seat.user || seat.user.fainted || seat.user.getLockedMove()) return [];
+  const extras = [];
+
+  let maxLeft = (raid.maxPerTurn ?? 1) - (seat.max ? 1 : 0);
+  for (let k = 1; k < raid.actions; k++) {
+    const extra = chooseMove(ctx, { ...seat, max: maxLeft > 0 && raidMaxRoll(ctx, seat) });
+    if (extra.choice === 'default') break;
+    if (/ dynamax$/.test(extra.choice)) maxLeft--;
+    extras.push(extra);
+  }
+  return extras;
+}
+
+function raidMaxRoll(ctx, seat) {
+  const [num, den] = ctx.raid.maxMoveChance ?? [0, 1];
+  return ctx.rng.int(den) < num && maxPool({ ...seat, max: true, raid: true }).length > 0;
 }
 
 function partState(s, part) {
@@ -285,7 +312,8 @@ function usableMoves(active) {
 
 function maxPool(seat) {
   const { active } = seat, dynamaxed = !!seat.user?.volatiles['dynamax'];
-  return (active?.maxMoves?.maxMoves ?? []).map((m, k) => (m.disabled || (dynamaxed && active.moves[k]?.disabled) ? null
+
+  return (active?.maxMoves?.maxMoves ?? []).map((m, k) => (m.disabled || (dynamaxed && active.moves[k]?.disabled) || (seat.raid && m.move === 'maxguard') ? null
     : { ...active.moves[k], slot: k + 1, target: m.target, maxMove: m.move })).filter(Boolean);
 }
 
@@ -305,6 +333,8 @@ function seatOf(ctx, i, turn) {
       }
     }
     seat.max = (seat.gimmick === 'dynamax' || !!user?.volatiles['dynamax']) && !!active?.maxMoves;
+
+    if (ctx.raid && seat.max) { seat.raid = true; seat.max = raidMaxRoll(ctx, seat); }
 
     if (!seat.gimmick && !turn.zUsed && active?.canZMove && ctx.opts.z && ctx.opts.trainer && !twinSeat(ctx.liveSide)?.zMoveUsed) seat.zMoves = active.canZMove;
     seats[i] = seat;
@@ -365,7 +395,8 @@ function moveOf(ctx, seat, option) {
   } else move = ctx.probe.dex.moves.get(option.id);
   const aims = aimsOf(ctx, seat, option, move);
   const rollAt = pokemon => {
-    const roll = rolloutMove(ctx.sim, ctx.json, ctx.seed, ctx.sideId, { position: seat.i, move: option.id, target: pokemon.getSlot(), gimmick });
+    const roll = rolloutMove(ctx.sim, ctx.json, ctx.seed, ctx.sideId, { position: seat.i, move: option.id, target: pokemon.getSlot(), gimmick,
+      ...(seat.raid ? { max } : {}) });
     if (roll.error) ctx.problems.push({ type: 'degraded', what: 'rollout', move: option.id, ...(max ? { max: option.maxMove } : {}), error: roll.error });
     return roll;
   };
@@ -513,7 +544,8 @@ function scoreMove(ctx, seat, e, choices) {
   return { score: e.z && e.move.category === 'Status' ? score + zPowerScore(e.rollOf(targets[0]).zPower) : score, targets };
 }
 
-const movePart = (seat, e, target) => `move ${e.option.slot}${e.aims.named ? ` ${target.loc}` : ''}${e.z ? ' zmove' : seat.gimmick ? ` ${seat.gimmick}` : ''}`;
+const movePart = (seat, e, target) => `move ${e.option.slot}${e.aims.named ? ` ${target.loc}` : ''}${e.z ? ' zmove' : seat.gimmick ? ` ${seat.gimmick}`
+  : seat.raid && e.max ? ' dynamax' : ''}`;
 
 function rollSummary(e, user, targets) {
   const hits = targets.map(t => hitOn(e.rollOf(t), t.pokemon));

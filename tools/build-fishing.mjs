@@ -116,6 +116,23 @@ export function koreanNames(files) {
   return out;
 }
 
+export function pokeapiSpecies(Dex) {
+  const pokemon = new Map(csv('pokemon.csv').map(r => [r.id, r]));
+  const speciesName = new Map(csv('pokemon_species.csv').map(r => [r.id, r]));
+  return id => {
+    const row = pokemon.get(id);
+    const parts = row.identifier.split('-');
+    for (let n = parts.length; n > 0; n--) { const s = Dex.species.get(toID(parts.slice(0, n).join('-'))); if (s.exists) return s.id; }
+    const s = Dex.species.get(toID(speciesName.get(row.species_id)?.identifier ?? ''));
+    if (!s.exists) throw new Error(`PokeAPI pokemon ${id} (${row.identifier}): Showdown 에 없는 종`);
+    return s.id;
+  };
+}
+
+export const levelEvolutionsOf = Dex => id => (Dex.species.get(id).evos ?? []).map(name => Dex.species.get(name))
+  .filter(t => t.exists && t.isNonstandard !== 'CAP' && !NOT_PLAIN.has(t.id) && !t.evoType && Number.isInteger(t.evoLevel) && !t.evoCondition && !t.evoItem && !t.evoMove)
+  .map(t => [t.id, t.evoLevel]);
+
 export function buildFishing(files, Dex, dexLists) {
   const slots = new Map(rows(files['encounter_slots.csv']).map(r => [r.id, r]));
   const areas = new Map(rows(files['location_areas.csv']).map(r => [r.id, r]));
@@ -129,16 +146,7 @@ export function buildFishing(files, Dex, dexLists) {
     conditionsOf.get(r.encounter_id).push(defaults.get(r.encounter_condition_value_id));
   }
 
-  const pokemon = new Map(csv('pokemon.csv').map(r => [r.id, r]));
-  const speciesName = new Map(csv('pokemon_species.csv').map(r => [r.id, r]));
-  const showdown = id => {
-    const row = pokemon.get(id);
-    const parts = row.identifier.split('-');
-    for (let n = parts.length; n > 0; n--) { const s = Dex.species.get(toID(parts.slice(0, n).join('-'))); if (s.exists) return s.id; }
-    const s = Dex.species.get(toID(speciesName.get(row.species_id)?.identifier ?? ''));
-    if (!s.exists) throw new Error(`PokeAPI pokemon ${id} (${row.identifier}): Showdown 에 없는 종`);
-    return s.id;
-  };
+  const showdown = pokeapiSpecies(Dex);
 
   const tables = new Map();
   for (const r of rows(files['encounters.fishing.csv'])) {
@@ -215,9 +223,7 @@ export function buildFishing(files, Dex, dexLists) {
 
   const pooled = new Set([...everywhere, ...Object.values(regions).flatMap(r => [...r.fallback, ...r.places.flatMap(p => p.rows)])].map(row => row[0]));
   const evolves = {};
-  const levelEvos = id => (Dex.species.get(id).evos ?? []).map(name => Dex.species.get(name))
-    .filter(t => t.exists && t.isNonstandard !== 'CAP' && !NOT_PLAIN.has(t.id) && !t.evoType && Number.isInteger(t.evoLevel) && !t.evoCondition && !t.evoItem && !t.evoMove)
-    .map(t => [t.id, t.evoLevel]);
+  const levelEvos = levelEvolutionsOf(Dex);
   const all = new Set(pooled);
   for (const id of [...pooled]) {
     for (let todo = [id]; todo.length;) {

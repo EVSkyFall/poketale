@@ -1,5 +1,5 @@
 // from pokerogue src/ui/handlers/party-ui-handler.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/ui/utils/pokemon-icon-anim-helper.ts @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/ui/handlers/message-ui-handler.ts (showPrompt) @ 7d7da4a8 (AGPL-3.0-only)
 
@@ -8,7 +8,7 @@ import { uiRect } from './tap-back.js';
 import { openSummary } from './summary.js';
 import { playSelect, playError } from './keys.js'; // menu sounds
 import { openMenu } from './menu.js'; // menu frame (keys, closing, tapping empty space)
-import { styledText, windowText, addGenderMark, fitName, STATUS_FRAMES, GENDER_COLORS } from './text.js';
+import { styledText, windowText, addGenderMark, fitName, unwrappedTextWidth, STATUS_FRAMES, GENDER_COLORS } from './text.js';
 import { nameShowsGender } from '../gender-mark.js';
 import { tween, delay } from '../lifetime.js'; // screen transition
 import { fixed } from '../game-speed.js'; // icon bobbing ignores game speed (pokemon-icon-anim-helper.ts fixedInt(200))
@@ -47,6 +47,12 @@ export function partnerHit(cssPerUnit) {
 
 const PARTNER_TINT = Object.freeze(hueMatrix(-80));
 
+export const partnerPages = partner => (Array.isArray(partner) ? partner : partner ? [partner] : [])
+  .filter(one => Array.isArray(one?.party) && one.party.length && one.party.length <= 6).slice(0, 3);
+
+export const nextPartnerPage = (at, count) => (at + 1 < count ? at + 1 : -1);
+const PARTNER_LABEL_WIDTH = 34; // the tab's label beside its ball (a long name ends in ".")
+
 const MAIN = { key: 'party_slot_main', pb: [4, 4], name: [24, 10], maxName: 76, lv: [32, 22], gender: [68, -9], status: [55, 0], hp: [8, 31] };
 const BENCH = { key: 'party_slot', pb: [2, 12], name: [21, 2], maxName: 52, lv: [29, 14], gender: [36, 0], status: [43, 0], hp: [72, 6] };
 
@@ -68,11 +74,11 @@ class PartySlot {
     const s = menu.scene, benched = index >= battlerCount(s), p = benched ? BENCH : MAIN;
     this.mon = mon; this.p = p; this.selected = false;
     const c = this.container = s.add.container(...slotPosition(doubleLayout(s), index));
-    this.bg = s.add.sprite(0, 0, p.key, this.frame()).setOrigin(0);
-    this.pb = s.add.sprite(p.pb[0], p.pb[1], 'party_pb', 'party_pb');
+    this.bg = s.add.image(0, 0, p.key, this.frame()).setOrigin(0);
+    this.pb = s.add.image(p.pb[0], p.pb[1], 'party_pb', 'party_pb');
 
     this.restY = p.pb[1] - 15;
-    this.icon = s.add.sprite(p.pb[0], this.restY, icon.key, icon.frame).setOrigin(0.5, 0);
+    this.icon = s.add.image(p.pb[0], this.restY, icon.key, icon.frame).setOrigin(0.5, 0);
     this.name = partyText(s, p.name[0], p.name[1], '').setOrigin(0);
     const name = fitName(this.name, mon.name, p.maxName); // a long name ends in "." (view/ui/text.js fitName)
     const [lx, ly] = p.lv;
@@ -85,7 +91,7 @@ class PartySlot {
 
       objects.push(addGenderMark(s, lx + p.gender[0], ly + p.gender[1], mon.gender, 'PARTY', { originY: 0.25, color, shadow }));
     }
-    if (STATUS_FRAMES[mon.status]) objects.push(s.add.sprite(lx + p.status[0], ly + p.status[1], 'statuses', STATUS_FRAMES[mon.status]).setOrigin(0));
+    if (STATUS_FRAMES[mon.status]) objects.push(s.add.image(lx + p.status[0], ly + p.status[1], 'statuses', STATUS_FRAMES[mon.status]).setOrigin(0));
     // getVariantTint(0)
     if (mon.shiny) objects.push(s.add.image(this.name.x - 9, this.name.y + 3, 'shiny_star_small').setOrigin(0).setTint(0xf8c020));
     const [hx, hy] = p.hp;
@@ -93,7 +99,7 @@ class PartySlot {
     objects.push(
       s.add.image(hx + 15, hy, 'party_slot_overlay_hp').setOrigin(1, 0),
       s.add.image(hx, hy, 'party_slot_hp_bar').setOrigin(0),
-      s.add.sprite(hx + 16, hy + 2, 'party_slot_hp_overlay', ratio > 0.5 ? 'high' : ratio > 0.25 ? 'medium' : 'low').setOrigin(0).setScale(ratio, 1),
+      s.add.image(hx + 16, hy + 2, 'party_slot_hp_overlay', ratio > 0.5 ? 'high' : ratio > 0.25 ? 'medium' : 'low').setOrigin(0).setScale(ratio, 1),
       // (-3, -2) from the bottom right of the HP bar (100x7)
       partyText(s, hx + 100 - 3, hy + 7 - 2, `${mon.hp}/${mon.maxhp}`).setOrigin(1, 0),
     );
@@ -120,13 +126,15 @@ export class PartyMenu {
     if (this.finish) throw new Error('Party menu already open');
     if (!Array.isArray(party) || !party.length || party.length > 6) throw new Error('Expected 1–6 party slots');
     const scene = this.scene;
-    const theirs = scene.tag && !remember && Array.isArray(partner?.party) && partner.party.length && partner.party.length <= 6 ? partner : null;
-    const [icons, partnerIcons] = await Promise.all([party, theirs?.party ?? []].map(list => Promise.all(list.map(mon => scene.assets.icon(mon)))));
+    // a tag battle's partner or a raid's partners (view only pages)
+    const theirs = (scene.tag || scene.raid) && !remember ? partnerPages(partner) : [];
+    const [icons, ...partnerIcons] = await Promise.all([party, ...theirs.map(one => one.party)].map(list => Promise.all(list.map(mon => scene.assets.icon(mon)))));
     scene.life.check();
     if (this.finish) throw new Error('Party menu already open');
     this.party = party.map(m => ({ ...m })); this.forced = !!forced || this.revive;
-    this.partner = theirs && { name: theirs.name ?? '', party: theirs.party.map(m => ({ ...m })) };
-    this.cursor = 0; this.lastRight = 0; this.lastLeft = 0; this.mode = 'party'; this.toggled = false; this.page = 'mine';
+    this.partners = theirs.map((one, k) => ({ name: one.name ?? '', party: one.party.map(m => ({ ...m })), icons: partnerIcons[k] }));
+    this.partner = this.partners[0] ?? null; // the partner page shown (the first until the tab moves on)
+    this.cursor = 0; this.lastRight = 0; this.lastLeft = 0; this.mode = 'party'; this.toggled = false; this.page = 'mine'; this.partnerAt = -1;
     const menu = openMenu(scene, { input: action => this.input(action), close: () => this.clear(),
       paused: () => this.busy(),
 
@@ -143,21 +151,21 @@ export class PartyMenu {
     Object.assign(this, { shown: menu.shown, tapped: menu.tapped, tapReady: menu.tapReady });
     this.fading = true;
     partyFade(scene, () => {
-      this.fading = false; onOpen?.(); this.draw(icons, partnerIcons);
+      this.fading = false; onOpen?.(); this.draw(icons);
       if (remember) { this.setCursor(remember.cursor ?? 0); this.showOptions(); }
       scene.options.parent.focus({ preventScroll: true });
     })
       .catch(menu.fail);
     return menu.promise;
   }
-  draw(icons, partnerIcons = []) {
+  draw(icons) {
     const s = this.scene;
     const c = this.container = s.add.container(0, 0); s.ui.add(c);
     c.add(s.add.image(0, 0, doubleLayout(s) ? 'party_bg_double' : 'party_bg').setOrigin(0, 1));
     this.slots = this.party.map((mon, i) => new PartySlot(this, i, mon, icons[i]));
     c.add(this.slots.map(slot => slot.container));
     this.partnerSlots = [];
-    if (this.partner) this.drawPartnerPage(partnerIcons);
+    if (this.partner) this.drawPartnerPage();
 
     const cancel = this.cancelButton = s.add.container(291, -16);
     this.cancelBg = s.add.sprite(0, 0, 'party_cancel', 'party_cancel');
@@ -187,14 +195,21 @@ export class PartyMenu {
     this.shown();
   }
 
-  drawPartnerPage(icons) {
-    const s = this.scene, page = { scene: s, hover() {}, tap() {} };
+  drawPartnerPage() {
+    const s = this.scene;
     const layer = this.partnerLayer = s.add.container(0, 0).setVisible(false);
-    layer.add(setColorMatrix(s.add.image(0, 0, 'party_bg').setOrigin(0, 1), PARTNER_TINT));
-    this.partnerSlots = this.partner.party.map((mon, i) => new PartySlot(page, i, mon, icons[i], { viewOnly: true }));
-    for (const slot of this.partnerSlots) if (slot.mon.hp) setColorMatrix(slot.bg, PARTNER_TINT);
-    layer.add(this.partnerSlots.map(slot => slot.container));
+    layer.add(setColorMatrix(s.add.image(0, 0, doubleLayout(s) ? 'party_bg_double' : 'party_bg').setOrigin(0, 1), PARTNER_TINT));
     this.container.add(layer);
+    this.drawPartnerSlots(0);
+  }
+
+  drawPartnerSlots(at) {
+    const page = { scene: this.scene, hover() {}, tap() {} };
+    this.partnerSlots.forEach(slot => slot.container.destroy());
+    this.partner = this.partners[at];
+    this.partnerSlots = this.partner.party.map((mon, i) => new PartySlot(page, i, mon, this.partner.icons[i], { viewOnly: true }));
+    for (const slot of this.partnerSlots) { if (slot.mon.hp) setColorMatrix(slot.bg, PARTNER_TINT); slot.bob(this.toggled); }
+    this.partnerLayer.add(this.partnerSlots.map(slot => slot.container));
   }
 
   drawPartnerButton() {
@@ -206,19 +221,22 @@ export class PartyMenu {
     const hit = s.add.rectangle(area.x, area.y, area.width, area.height, 0, 0).setOrigin(0).setInteractive({ useHandCursor: true });
     hit.on('pointerover', () => this.hover(PARTNER));
     hit.on('pointerdown', () => this.tap(PARTNER));
-    button.add([this.partnerBg, this.partnerPb, partyText(s, 8, -7, s.words('own.partner'), CANCEL_STYLE).setOrigin(0.5, 0), hit]);
+    this.partnerLabel = partyText(s, 8, -7, s.words('own.partner'), CANCEL_STYLE).setOrigin(0.5, 0);
+    button.add([this.partnerBg, this.partnerPb, this.partnerLabel, hit]);
     this.container.add(button);
   }
 
-  showPage(page) {
+  showPage(at) {
     playSelect(this.scene);
-    this.page = page;
-    const theirs = page === 'partner';
+    const theirs = at >= 0;
+    if (theirs && at !== this.partners.indexOf(this.partner)) this.drawPartnerSlots(at);
+    this.page = theirs ? 'partner' : 'mine'; this.partnerAt = at;
     this.partnerLayer.setVisible(theirs);
     this.slots.forEach(slot => slot.container.setVisible(!theirs)); // hidden: their taps and hovers are off too
     this.cancelButton.setVisible(!theirs);
     this.shown();
-    const name = this.partner.name;
+    const name = theirs ? this.partner.name : '';
+    fitName(this.partnerLabel, name || this.scene.words('own.partner'), PARTNER_LABEL_WIDTH);
     this.showText(this.scene.words(!theirs ? TEXT.choose : name ? 'own.partnerMon' : 'own.partner', { trainerName: name }));
   }
   showText(text) {
@@ -235,9 +253,11 @@ export class PartyMenu {
     this.showText(text);
     // MessageUiHandler.showPrompt: end of the last line +2, 18 per line
     const lines = text.split('\n');
-    const probe = windowText(this.scene, 0, 0, lines.at(-1));
-    const width = probe.displayWidth; probe.destroy();
-    this.prompt.setPosition(this.messageText.x + width + 2, this.messageText.y + (lines.length - 1) * 18 + 2).setVisible(true);
+    const label = this.messageText;
+    label.style.syncFont(label.canvas, label.context);
+
+    const width = unwrappedTextWidth(label, lines.at(-1), 0);
+    this.prompt.setPosition(label.x + width + 2, label.y + (lines.length - 1) * 18 + 2).setVisible(true);
     this.promptHit.setVisible(true);
   }
   setCursor(cursor, force = false) {
@@ -273,7 +293,11 @@ export class PartyMenu {
     }
     if (this.mode === 'options') return this.optionInput(action);
 
-    if (this.page === 'partner') { if (action === 'ok' || action === 'back') this.showPage('mine'); return; }
+    if (this.page === 'partner') {
+      if (action === 'ok') this.showPage(nextPartnerPage(this.partnerAt, this.partners.length)); // the tab again: the next partner, after the last mine
+      if (action === 'back') this.showPage(-1);
+      return;
+    }
     const n = this.party.length, c = this.cursor, field = battlerCount(this.scene);
     if (c === PARTNER) return this.partnerButtonInput(action, n, field);
     if (c < field) this.lastLeft = c;
@@ -295,7 +319,7 @@ export class PartyMenu {
   }
 
   partnerButtonInput(action, n, field) {
-    if (action === 'ok') return this.showPage('partner');
+    if (action === 'ok') return this.showPage(nextPartnerPage(-1, this.partners.length));
     if (action === 'back') return this.cancel();
     if (action === 'up') this.setCursor(CANCEL);
     if (action === 'down') this.setCursor(0);
@@ -469,7 +493,7 @@ export class PartyMenu {
     this.moveInfo?.destroy(); this.moveInfo = null;
     this.timer?.remove(); this.timer = null;
     this.container?.destroy(); this.container = null; this.finish = null; this.slots = []; this.fading = false;
-    this.partnerSlots = []; this.partnerLayer = this.partnerButton = this.partnerBg = this.partnerPb = null;
+    this.partnerSlots = []; this.partnerLayer = this.partnerButton = this.partnerBg = this.partnerPb = this.partnerLabel = null; this.partners = []; this.partner = null;
   }
   destroy() { if (this.finish) this.abort(); }
 }

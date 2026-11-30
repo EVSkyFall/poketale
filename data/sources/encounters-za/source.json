@@ -1,0 +1,31 @@
+{
+  "game": "Legends: Z-A (story/machine-standards.mjs za)",
+  "pkhex": {
+    "repository": "https://github.com/kwsch/PKHeX",
+    "commit": "6c9583883c7551ac74a4b74180cead249d4277b8",
+    "path": "PKHeX.Core/Resources",
+    "license": "GPL-3.0 (PKHeX 저장소) - 우리 AGPL-3.0 와 함께 쓸 수 있음. 게임에서 뽑은 만남 표·장소 이름 글만 쓰고 PKHeX 코드는 쓰지 않음 (풀기는 tools/build-encounters.mjs)"
+  },
+  "files": [
+    "slots.csv",
+    "text_za_00000_en.txt",
+    "text_za_00000_ko.txt"
+  ],
+  "sha256": {
+    "slots.csv": "4800b3c562f1988f50126996c84044d106b31c26504232b65cb0e8fb4996ac2c",
+    "text_za_00000_en.txt": "6bb1dbbc4ad37bf8a36116251d916edfdae5fa2f65cd3c4908cbff2990ba296d",
+    "text_za_00000_ko.txt": "9443cf1dfbddb178d1499ebf1e58267f46b106c41837aa83a9d6fdc61740928e"
+  },
+  "derived": {
+    "slots.csv": {
+      "from": [
+        "legality/wild/Gen9/encounter_za.pkl"
+      ],
+      "sha256_of_source": {
+        "legality/wild/Gen9/encounter_za.pkl": "38299970bf032893bff8b09f8f230a5b682ccbb8e57ef25ba281baabc8efdd2b"
+      },
+      "rule": "PKHeX BinLinker 묶음을 tools/build-encounters.mjs (decodeZa) 로 풀어 칸 값 그대로 CSV 로 (모든 줄 (와일드존·거리), 이차원(DLC) 파일은 받지 않음)"
+    }
+  },
+  "normalization": "UTF-8, CRLF normalized to LF before hashing"
+}

@@ -1,13 +1,17 @@
 import ko from './text-summary-ko.json' with { type: 'json' };
 import en from './text-summary-en.json' with { type: 'json' };
+import koGens from './text-ability-gens-ko.json' with { type: 'json' };
+import enGens from './text-ability-gens-en.json' with { type: 'json' };
+import { rangedText, championsBattle } from './move-text.js';
 import { learnMoveOption } from './steps-exp.js';
 import { ownText } from './text.js';
 import { checkLang, DEFAULT_LANG } from './lang.js';
-import { genHas, battleRuleGen } from '../engine/generation.mjs';
+import { battleHas } from '../engine/generation.mjs';
 import { dvIvs } from '../engine/rules.mjs';
 import { say as screenSay } from '../story/screen-text.mjs';
 
 const PHRASES = { ko, en };
+const GENS = { ko: koGens, en: enGens };
 import { expForLevel } from '../engine/exp.mjs';
 import { MAX_LEVEL, NON_HP_STATS, hasOneSpecial } from '../engine/mon.mjs';
 
@@ -22,7 +26,7 @@ export function summaryView(battle, names, entry, pokemon, options = {}, lang = 
     ball: entry.pokeball || pokemon.pokeball || 'pokeball',
     trainer: pokemon.m?.ot || pokemon.side.name,
 
-    ability: hasOneSpecial(battle.gen) ? null : { name: names.ability(ability.id), description: phrases[`ability.${ability.id}`] ?? '' },
+    ability: hasOneSpecial(battle.gen) ? null : { name: names.ability(ability.id), description: rangedText(GENS[checkLang(lang)][ability.id], battle.gen, championsBattle(battle)) ?? phrases[`ability.${ability.id}`] ?? '' },
 
     item: pokemon.item ? names.item(pokemon.item) : pokemon.m?.heldCustom ?? null,
 
@@ -40,15 +44,16 @@ export function summaryView(battle, names, entry, pokemon, options = {}, lang = 
     if (shown !== nature) summary.nature.mint = ownText('own.mintNote', { itemName: names.item(`${nature.id}mint`) }, lang);
   }
 
-  if (!battle.dex.currentMod.startsWith('champions')) summary.ivs = { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31, ...pokemon.set.ivs };
+  if (!championsBattle(battle)) summary.ivs = { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31, ...pokemon.set.ivs };
   else if (battle.ruleTable.has('levelclausemod')) summary.ivs = { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 };
 
   if (summary.ivs && hasOneSpecial(battle.gen)) summary.ivs = dvIvs(summary.ivs);
   if (battle.gen === 1) summary.oneSpecial = { label: screenSay(checkLang(lang), 'stat.special') };
 
-  if (entry.teraType) summary.teraType = entry.teraType;
+  const teraType = entry.teraType ?? (Array.isArray(battle.storyGimmicks) && battleHas(battle, 'tera') ? pokemon.teraType : null);
+  if (teraType) summary.teraType = teraType;
 
-  const shown = genHas(battleRuleGen(battle), 'dynamax') && options.dynamaxShown === true;
+  const shown = battleHas(battle, 'dynamax') && options.dynamaxShown === true;
   if (shown && !species.cannotDynamax && Number.isInteger(pokemon.dynamaxLevel)) {
     summary.dynamaxLevel = Math.max(0, Math.min(10, pokemon.dynamaxLevel));
   }

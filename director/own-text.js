@@ -56,6 +56,19 @@ const KO = {
   'own.ultraBurst': '{{pokemonNameWithAffix}}[[는]]\n울트라버스트로 원래의 힘을 되찾았다!',
 
   'own.dynamaxBlock': '다이맥스의\n힘으로 튕겨 냈다!', // BTL_STRID_STD_RAID_WazaFailed (Showdown dynamax.block)
+
+  'own.raidBarrier': '{{pokemonNameWithAffix}}의 주변에 신비한 배리어가 만들어져서\n모든 공격으로부터 몸을 지킨다!', // _Boss_05
+  'own.raidBarrierBlock': '{{pokemonNameWithAffix}}[[는]] 신비한 배리어가\n지켜 주고 있어 기술에 영향을 받지 않는다!', // _Boss_00
+  'own.raidHeavyHit': '강렬한 일격!\n신비한 배리어에 심한 손상을 입혔다!', // _Boss_22
+  'own.raidBarrierBreak': '{{pokemonNameWithAffix}}[[를]] 보호하던\n신비한 배리어가 사라졌다!', // _Boss_04
+  'own.raidAura': '{{pokemonNameWithAffix}}[[가]] 능력 변화와\n포켓몬의 특성을 무효로 만들었다!', // _Boss_01
+  'own.raidExtraMove': '다이맥스 파워가 모여\n{{pokemonNameWithAffix}}[[가]] 추가로 기술을 썼다!', // _Boss_03
+  'own.raidStorm': '폭풍이 거세졌다!', // _Boss_11
+  'own.raidStorm3': '상공의 폭풍이\n더욱 거세지고 있다...!', // _Boss_14
+  'own.raidStorm1': '더는 폭풍을\n견딜 수 없다...!', // _Boss_16
+  'own.raidBlownOut': '{{trainerName}}[[와]] 일행은\n굴 밖으로 날려지고 말았다...', // _Boss_17
+  'own.raidWin': '신난다~!\n{{pokemonName}}[[를]] 쓰러뜨렸다!', // _Boss_08
+  'own.raidAppeared': '{{pokemonName}}[[가]] 튀어나왔다!',
   'own.dynamaxFail': '{{pokemonNameWithAffix}}[[는]] 고개를 가로저었다.\n이 기술은 쓸 수 없는 것 같다...', // BTL_STRID_SET_WazaFail_TargetIsG
   'own.gmaxWildfirePlayer': '우리 편 포켓몬은\n불꽃에 휩싸였다!', // BTL_STRID_STD_GShockWave_SideEffect_Honoo
   'own.gmaxWildfireEnemy': '상대의 포켓몬은\n불꽃에 휩싸였다!', // ..._Honoo_E
@@ -90,6 +103,7 @@ const KO = {
   'own.ppRestoredAll': '{{pokemonNameWithAffix}}[[는]] {{itemName}}[[로]]\n기술의 PP를 회복했다!',
   'own.ballNoTarget': '포켓몬의 모습이 보이지 않아\n볼을 던질 수 없다!',
 
+  'own.heldTool': '{{pokemonName}}[[가]] 지닌\n{{itemName}}[[이]] 힘을 발휘했다!',
   'own.toolCheer': '{{pokemonNameWithAffix}}[[는]]\n힘이 솟아났다!',
   'own.toolTaunt': '{{pokemonNameWithAffix}}[[는]]\n도발에 넘어가 버렸다!', // moves taunt.start
   'own.toolTauntEnd': '{{pokemonNameWithAffix}}[[는]]\n도발의 효과가 풀렸다!', // moves taunt.end
@@ -180,6 +194,18 @@ const EN = {
   'own.ultraBurst': '{{pokemonNameWithAffix}} regained its true power\nthrough Ultra Burst!',
 
   'own.dynamaxBlock': 'The move was blocked by\nthe power of Dynamax!',
+  'own.raidBarrier': 'A mysterious barrier appeared in front of {{pokemonNameWithAffix}}\nand is protecting it from all attacks!',
+  'own.raidBarrierBlock': 'The mysterious barrier is protecting {{pokemonNameWithAffix}}\nfrom the impacts from the move!',
+  'own.raidHeavyHit': 'What a vicious blow!\nIt damaged the mysterious barrier severely!',
+  'own.raidBarrierBreak': 'The mysterious barrier that was protecting\n{{pokemonNameWithAffix}} disappeared!',
+  'own.raidAura': '{{pokemonNameWithAffix}} nullified the stat changes and Abilities of\nother Pokémon!',
+  'own.raidExtraMove': 'The gathered Dynamax Energy let {{pokemonNameWithAffix}}\nunleash another move!',
+  'own.raidStorm': 'The storm grew stronger!',
+  'own.raidStorm3': 'The storm raging above you is growing stronger!',
+  'own.raidStorm1': 'The storm is getting too strong to withstand!',
+  'own.raidBlownOut': '{{trainerName}} was blown out of the den!',
+  'own.raidWin': 'Victory!\n{{pokemonName}} was defeated!',
+  'own.raidAppeared': '{{pokemonName}} appeared!',
   'own.dynamaxFail': '{{pokemonNameWithAffix}} shook its head.\nIt seems like it can’t use this move...',
   'own.gmaxWildfirePlayer': 'Your ally Pokémon were\nsurrounded by fire!',
   'own.gmaxWildfireEnemy': 'The opposing Pokémon were\nsurrounded by fire!',
@@ -208,6 +234,7 @@ const EN = {
   'own.revived': '{{pokemonName}} was revived!',
   'own.ppRestoredAll': '{{pokemonNameWithAffix}}\'s PP was restored\nby the {{itemName}}!',
   'own.ballNoTarget': 'The Pok\u00e9mon can\'t be seen,\nso you can\'t throw a Ball!',
+  'own.heldTool': '{{pokemonName}}\'s {{itemName}}\nshowed its power!',
   'own.toolCheer': '{{pokemonNameWithAffix}} is fired up!',
   'own.toolTaunt': '{{pokemonNameWithAffix}} fell for the taunt!', // moves taunt.start
   'own.toolTauntEnd': '{{pokemonNameWithAffix}} shook off the taunt!', // moves taunt.end

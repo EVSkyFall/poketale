@@ -1,7 +1,7 @@
 import { entry, koSpellings, baseKo } from '../names/index.js';
 import { say } from './screen-text.mjs';
 import { norm, foldNorm } from './norm.mjs';
-import { personalName, namedTrainer } from './named.mjs';
+import { personalName, namedTrainer, namedPerson } from './named.mjs';
 
 export const TOOL_EFFECTS = Object.freeze(['cheer', 'distract', 'taunt']);
 /** Opponent's choices a taunt or distraction lasts */
@@ -40,6 +40,29 @@ export function ownerMonOf(state, dex, owner) {
   const found = [...state?.party ?? [], ...state?.box ?? []].filter(mon => !mon.egg && monNames(dex, mon).some(name => monKey(name) === key));
   return found.length === 1 ? found[0].uid : null;
 }
+
+export function cheerMonOf(state, dex, info) {
+  if (info?.effect !== 'cheer' || !info.owner) return null;
+  const uid = info.ownerMon || ownerMonOf(state, dex, info.owner);
+  return uid ? [...state?.party ?? [], ...state?.box ?? []].find(mon => mon.uid === uid && !mon.egg) ?? null : null;
+}
+
+export function ownerSpellings(state, dex, info, speciesOf = () => null) {
+  const mon = cheerMonOf(state, dex, info);
+  if (mon) return monNames(dex, mon);
+  const owner = String(info?.owner ?? '').trim();
+  if (!owner) return [];
+  const species = info.effect === 'cheer' ? speciesOf(owner) : null;
+  return [...new Set([owner, ...(species ? speciesNames(dex, species) : []), ...(namedPerson(namedTrainer({ name: owner })) ?? [])])];
+}
+
+export function characterName(owner, lang) {
+  const person = namedPerson(namedTrainer({ name: owner }));
+  return person ? person[lang === 'en' ? 1 : 0] : String(owner ?? '').trim();
+}
+
+/** Whether an item's name already says its target (any spelling) */
+export const namesOwner = (name, spellings) => spellings.some(s => monKey(s) && monKey(name).includes(monKey(s)));
 
 export const cheerOwns = (tool, pokemon) => (tool?.ownerMon ? pokemon.m?.uid === tool.ownerMon : ownsPokemon(tool?.owner ?? '', pokemon));
 

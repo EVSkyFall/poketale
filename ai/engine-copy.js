@@ -55,7 +55,7 @@ export function activeMaxMove(battle, moveId, user, target) {
   return battle.actions.getActiveMaxMove(move, user);
 }
 
-export function rolloutMove(sim, json, seed, sideId, { position, move: moveId, target: targetSlot, gimmick = '', zmove = false }) {
+export function rolloutMove(sim, json, seed, sideId, { position, move: moveId, target: targetSlot, gimmick = '', zmove = false, max = true }) {
   const copy = restore(sim, json, seed);
   try {
     applyGimmick(copy, sideId, gimmick, position);
@@ -102,7 +102,7 @@ export function rolloutMove(sim, json, seed, sideId, { position, move: moveId, t
       };
     }
 
-    const maxMove = !zMove && user.volatiles['dynamax'] ? copy.actions.getMaxMove(move, user)?.id : undefined;
+    const maxMove = !zMove && max && user.volatiles['dynamax'] ? copy.actions.getMaxMove(move, user)?.id : undefined;
     const field = maxMove ? fieldNow(copy) : null;
     user.activeMoveActions++; // what runMove does before useMove (for first-turn move checks)
     const result = copy.actions.useMove(move, user, { target, ...(zMove ? { zMove } : {}), ...(maxMove ? { maxMove } : {}) });

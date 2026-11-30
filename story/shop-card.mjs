@@ -55,25 +55,30 @@ function btn(key, action, inner, { cls = '', label = '', item = '', off = false 
     + `${label ? ` aria-label="${esc(label)}" title="${esc(label)}"` : ''}${off ? ' disabled' : ''}>${inner}</button>`;
 }
 
-function itemPicture(icon) {
-  if (icon?.url) return `<span class="x-risu-pkb-shic"><span class="x-risu-pkb-shicpa"><img src="${esc(icon.url)}" alt="" loading="lazy"></span></span>`;
+const directPicture = slot => slot.url;
+
+export function itemPicture(icon, picture) {
+  if (icon?.url) {
+    const src = picture({ url: icon.url }); // null: not here yet (an <img> with no address, drawn again when it comes)
+    return `<span class="x-risu-pkb-shic"><span class="x-risu-pkb-shicpa"><img${src == null ? '' : ` src="${esc(src)}"`} alt="" loading="lazy"></span></span>`;
+  }
   if (icon?.sheet === 'pokerogue') {
     return `<span class="x-risu-pkb-shic"><span class="x-risu-pkb-shicpr"><span style="left:${icon.ox}px;top:${icon.oy}px;width:${icon.w}px;height:${icon.h}px;background-position:-${icon.x}px -${icon.y}px"></span></span>${discMark(icon, 'x-risu-pkb-shicgen')}</span>`;
   }
   return '<span class="x-risu-pkb-shic"><span class="x-risu-pkb-shicdot"></span></span>';
 }
 
-function itemRow(view, row, lang) {
+function itemRow(view, row, lang, src) {
   const count = row.count ?? 0, { least, most } = cartRange(row);
   const owned = row.owned > 0 ? `<span class="x-risu-pkb-show">×${esc(row.owned)}</span>` : '';
   if (row.soldOut && !least) {
-    return `<div class="x-risu-pkb-shit x-risu-pkb-shout">${itemPicture(row.icon)}<span class="x-risu-pkb-shn">${esc(row.name)}</span>${owned}`
+    return `<div class="x-risu-pkb-shit x-risu-pkb-shout">${itemPicture(row.icon, src)}<span class="x-risu-pkb-shn">${esc(row.name)}</span>${owned}`
       + `<span class="x-risu-pkb-shp">${esc(moneyAmount(row.price, lang))}</span><span class="x-risu-pkb-shsold">${esc(say(lang, 'shop.soldOut'))}</span></div>`;
   }
   const selling = count < 0 || (row.price == null && !row.soldOut);
 
   const sale = row.was && !selling;
-  const picture = sale ? `<span class="x-risu-pkb-shicw">${itemPicture(row.icon)}<span class="x-risu-pkb-shsale">SALE</span></span>` : itemPicture(row.icon);
+  const picture = sale ? `<span class="x-risu-pkb-shicw">${itemPicture(row.icon, src)}<span class="x-risu-pkb-shsale">SALE</span></span>` : itemPicture(row.icon, src);
   const price = selling ? `<span class="x-risu-pkb-shp x-risu-pkb-shpsell">${esc(moneyAmount(row.sell, lang))}</span>`
     : row.soldOut ? `<span class="x-risu-pkb-shp x-risu-pkb-shpout">${esc(say(lang, 'shop.soldOut'))}</span>`
     : sale ? `<span class="x-risu-pkb-shp x-risu-pkb-shpsale"><s class="x-risu-pkb-shwas">${esc(moneyAmount(row.was, lang))}</s>${esc(moneyAmount(row.price, lang))}</span>`
@@ -114,7 +119,7 @@ function cartRow(view, lang) {
 
 const note = n => (n ? `<div class="x-risu-pkb-note x-risu-pkb-note-${n.kind}">${esc(n.text).replaceAll('\n', '<br>')}</div>` : '');
 
-export function renderShopInside(view, lang) {
+export function renderShopInside(view, lang, { picture = directPicture } = {}) {
   const t = key => esc(say(lang, key));
   const phase = view.phase ?? 'closed';
   const look = phase === 'past' ? 'locked' : `sh${kindOf(view.kind)}`;
@@ -130,7 +135,7 @@ export function renderShopInside(view, lang) {
   let shop = '';
   if (open) {
     const rows = view.rows ?? [];
-    const list = rows.map(row => itemRow(view, row, lang)).join('');
+    const list = rows.map(row => itemRow(view, row, lang, picture)).join('');
     const fill = Math.max(1, view.fill ?? rows.length);
     const body = `${tabRow(view, lang)}<div class="x-risu-pkb-shlist${view.tab === SPECIAL_TAB ? ' x-risu-pkb-shlistsp' : ''}" style="min-height:${fill * ROW_H - 5}px">${list}</div>${cartRow(view, lang)}${note(view.note)}`;
     // signed with what a checkout pays (shownOf - none given: as before)
@@ -140,7 +145,7 @@ export function renderShopInside(view, lang) {
   return `<div class="x-risu-pkb-box x-risu-pkb-l-${look}">${head}${top}${shop}</div>`;
 }
 
-export const renderShopCard = (view, lang) => `\n\n<div class="x-risu-pkb-card x-risu-pkb-shop x-risu-pkbsh-${safeKey(view.key)}">${renderShopInside(view, lang)}</div>\n\n`;
+export const renderShopCard = (view, lang, options = {}) => `\n\n<div class="x-risu-pkb-card x-risu-pkb-shop x-risu-pkbsh-${safeKey(view.key)}">${renderShopInside(view, lang, options)}</div>\n\n`;
 
 const BUY = ['#e84d4d', '#922837'], SELL = ['#169c8c', '#0c6359'], ENTER = ['#2f7fc1', '#1d5689'], GOLD = '#d2a641';
 export const SHOP_CSS = [
@@ -203,7 +208,7 @@ export const SHOP_CSS = [
   `.x-risu-pkb-shicpr{position:absolute;left:0;top:0;width:32px;height:32px;transform:scale(.75);transform-origin:0 0;}`,
   `.x-risu-pkb-shicpr span{position:absolute;display:block;background-image:url("${PR_ITEMS}");background-repeat:no-repeat;image-rendering:pixelated;}`,
   `.x-risu-pkb-shicpa{position:absolute;left:0;top:0;width:32px;height:32px;transform:scale(.75);transform-origin:0 0;}`, // PokeAPI picture (30 x 30), as a PokeRogue one
-  `.x-risu-pkb-shicpa img{position:absolute;left:1px;top:1px;width:30px;height:30px;max-width:none;image-rendering:pixelated;}`,
+  `.x-risu-pkb-shicpa img{position:absolute;left:1px;top:1px;width:30px;height:30px;max-width:none;margin:0;image-rendering:pixelated;}`,
   `.x-risu-pkb-shicdot{display:block;width:14px;height:14px;margin:5px;border-radius:50%;background:#e9b24c;box-shadow:inset 0 0 0 2px #a5741c;}`,
   `.x-risu-pkb-shn{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:#14304a;}`,
   // how many I have: a small grey tag after the name

@@ -3,33 +3,37 @@ import { BALLS } from '../engine/capture.mjs';
 import { expForLevel, growthOf } from '../engine/exp.mjs';
 import { STATS, displayName, heldItemForm, spriteIdOf, fixedTeraType, gmaxOf, takesMaxSoup, DYNAMAX_LEVEL_MAX } from '../engine/mon.mjs';
 import { itemEvolution, tradeEvolution, tradePair, evolutionItems, spinEvolution, evolutionHeld, willingMon, ABSENT_TRADE_EVOLUTION, lockMark, genMark } from '../engine/evolution.mjs';
-import { evolveGenOf, oneSpecialAt, expShareHeldIn } from './battle-rule.mjs';
+import { evolveGenOf, oneSpecialAt, abilityEraOf, expShareHeldIn } from './battle-rule.mjs';
 import { applyOps, emptyState, maxHp, movePp, toID, clone, healParty, rememberableMoves, levelUpMoves, friendshipOf, evolutionCheck, isEgg, hatched, hatchDue, hatchedParty, breedingOf, stateFormat,
   restsLeft, restHelps, SHORT_RESTS } from './state.mjs';
 import { EGG_SPRITE, compatHearts } from '../engine/breeding.mjs';
+import { usableItem } from '../engine/usable.mjs';
 import { FRIENDSHIP_MAX, FRIENDSHIP_STEPS, friendshipStep } from '../engine/friendship.mjs';
 import { ruleValues } from './setting-changes.mjs';
 import { PARTY_MAX, MAX_LEVEL, MAX_IV, EV_STAT_MAX, EV_TOTAL_MAX, BOX_SIZE, MAX_MOVES } from './rules.mjs';
 import { ruleFormat, formatRules, DEFAULT_FORMAT } from '../engine/rules.mjs';
 import { MAX_PP_UPS } from '../engine/pp.mjs';
-import { OUTSIDE_ITEMS, VITAMIN_EVS, HYPER_TRAIN_LEVEL, isTm, isTr, isRod, MACHINE_IDS, isZCrystalId, Z_CRYSTALS, EXP_SHARE } from './items.mjs';
+import { OUTSIDE_ITEMS, VITAMIN_EVS, HYPER_TRAIN_LEVEL, isTm, isTr, isRod, MACHINE_IDS, isZCrystalId, Z_CRYSTALS, EXP_SHARE, REPELS } from './items.mjs';
 import { itemText, heldItemText, tmMove, canLearnTm } from './item-info.mjs';
 import { parseMachineId, machineUsedUp, machineOrder, isMachineId, machineMark } from './machine-standards.mjs';
 import { withParticle, statName, natureName, typeName, listOf, boxLabel } from './diary.mjs';
 import { say } from './screen-text.mjs';
 import { battleNamesIn } from '../plugin/battle/names.js';
-import bagIcons from '../data/bag-icons.json' with { type: 'json' };
 import { CUSTOM_PREFIX, isCustomItem, customInfo, itemId, isDexItem, ownerName, storyDisc, itemAs } from './custom-items.mjs';
-import { ITEM_EFFECTS_READY } from './item-effects.mjs';
+import { cheerMonOf, ownerSpellings, namesOwner, characterName } from './tools.mjs';
+import { speciesName } from './blocks.mjs';
 import { hungBagOf, effortOn, trainBlock, statExpVitaminWorks } from './training.mjs';
 import { VITAMIN_STAT_EXP } from '../engine/stat-exp.mjs';
 import { badgeCaseModel, badgePress } from './badge-case.mjs';
 import { pokeapiItemUrl as pokeapiItemFile } from '../view/sprites/sources.js';
+import { itemPictureOf, BAG_FRAMES } from '../view/item-picture.js'; // the one item picture (PokeRogue's, else PokeAPI's)
 import { dexView, dexPress } from './dex.mjs';
 import { beatsRecord, validRecord, recordScore } from './amie-games.mjs';
 import { LAB_TIME, labOf, labFossils, bagFossils, isHalf, halvesFor, labName as labPlaceName } from './fossil.mjs';
 import { fossilsLine } from './diary.mjs';
 import { canPet, enjoymentOf, parsePuff, puffId, puffCount, puffFriendship, foodFriendship, feedHeals, FREE_GRADE, PUFF_FLAVORS, PUFF_GRADES } from './amie.mjs';
+import { tidyPoints, pointsOf, statSet, pointsTotal, POINT_STAT_MAX, POINT_TOTAL_MAX } from './points.mjs';
+import { gimmicksFor } from './gimmicks.mjs';
 
 export { PARTY_MAX, BOX_SIZE };
 
@@ -122,9 +126,6 @@ const USABLE = new Set(['medicine', 'candy', 'stone', 'train', 'tm', 'evolve']);
 export const fishLine = (result, lang, names) => (result?.item
   ? say(lang, 'panel.fish.item', { item: withParticle(lang, itemName(result.item, names), '을/를') }) : say(lang, 'panel.fish.bite'));
 
-export const fishMessage = (result, lang, names) => ({ text: fishLine(result, lang, names), error: false,
-  ...(result?.battle ? { then: { kind: 'fishBattle', key: result.battle } } : {}) });
-
 // Neither used nor held from the panel's bag (key: key items - Tera Orb)
 const BAG_ONLY = new Set(['ball', 'battle', 'field', 'key']);
 // TMs cannot be held
@@ -212,14 +213,15 @@ export const ITEM_CHANGES = Object.freeze({
     },
     ops: (mon, item, c) => [{ op: 'evs', ref: c.ref, stat: item.vitamin, amount: item.evs ?? VITAMIN_EVS, ...(statExpItem(item, c.ctx) ? { statExp: VITAMIN_STAT_EXP } : {}) },
       ...evItemFriendship(mon, item, c.ctx)],
-    after: (mon, item, w) => w.t('panel.usedVitamin', { mon: w.mon(mon), stat: statName(item.vitamin, w.lang) }),
+
+    after: (mon, item, w, o) => (championsCtx(o.ctx) ? noEffect(w.lang) : w.t('panel.usedVitamin', { mon: w.mon(mon), stat: statName(item.vitamin, w.lang) })),
     text: (item, t, lang) => t('item.vitamin', { stat: statName(item.vitamin, lang) }),
   },
 
   evReset: {
     check: (mon, item, c) => (STATS.some(s => (mon.set.evs?.[s] ?? 0) > 0) ? { ok: true } : c.no),
     ops: (mon, item, c) => STATS.filter(s => (mon.set.evs?.[s] ?? 0) > 0).map(s => ({ op: 'evs', ref: c.ref, stat: s, amount: -mon.set.evs[s] })),
-    after: (mon, item, w) => w.t('panel.usedEvReset', { mon: w.mon(mon) }),
+    after: (mon, item, w, o) => (championsCtx(o.ctx) ? noEffect(w.lang) : w.t('panel.usedEvReset', { mon: w.mon(mon) })),
     text: (item, t) => t('item.evReset'),
   },
   // EV-lowering berries: while the EVs can go down or friendship up
@@ -227,7 +229,12 @@ export const ITEM_CHANGES = Object.freeze({
     check: (mon, item, c) => ((mon.set.evs?.[item.evBerry] ?? 0) > 0 || friendshipOf(c.ctx, mon) < FRIENDSHIP_MAX ? { ok: true } : c.no),
     ops: (mon, item, c) => [...((mon.set.evs?.[item.evBerry] ?? 0) > 0 ? [{ op: 'evs', ref: c.ref, stat: item.evBerry, amount: -VITAMIN_EVS }] : []),
       { op: 'friendship', ref: c.ref, source: 'berry' }],
-    after: (mon, item, w) => ((mon.set.evs?.[item.evBerry] ?? 0) > 0 ? w.t('panel.usedEvBerry', { mon: w.mon(mon), stat: statName(item.evBerry, w.lang) }) : null),
+
+    after: (mon, item, w, o) => {
+      const down = (mon.set.evs?.[item.evBerry] ?? 0) > 0;
+      if (!championsCtx(o.ctx)) return down ? w.t('panel.usedEvBerry', { mon: w.mon(mon), stat: statName(item.evBerry, w.lang) }) : null;
+      return down && friendshipOf(o.ctx, mon) >= FRIENDSHIP_MAX ? noEffect(w.lang) : null;
+    },
     text: (item, t, lang) => t('item.evBerry', { stat: statName(item.evBerry, lang) }),
   },
   // Exp. Candy: below Lv100, a species with a growth rate
@@ -240,6 +247,8 @@ export const ITEM_CHANGES = Object.freeze({
   // Ability Capsule / Patch: "change it?" asked once (abilityChange)
   ability: {
     check: (mon, item, c) => {
+
+      if (abilityEraOf(c.ctx) === false) return c.no;
       const to = abilityChange(c.ctx.sim, mon, c.id);
       return to ? { ok: true, confirm: say(c.lang, 'panel.abilityAsk', { mon: monName(mon, c.ctx.sim, c.names), ability: c.p(c.names.ability(to), '으로/로') }) } : c.no;
     },
@@ -257,7 +266,8 @@ export const ITEM_CHANGES = Object.freeze({
 
   hyper: {
     check: (mon, item, c) => {
-      if (mon.set.level < HYPER_TRAIN_LEVEL) return c.no;
+
+      if (championsCtx(c.ctx) || mon.set.level < HYPER_TRAIN_LEVEL) return c.no;
       const stats = STATS.map(s => ({ id: s, iv: mon.set.ivs?.[s] ?? MAX_IV }));
       if (!stats.some(s => s.iv < MAX_IV)) return c.no;
       return item.hyper === 'one' ? { ok: true, stats } : { ok: true };
@@ -281,7 +291,7 @@ export const ITEM_CHANGES = Object.freeze({
   },
 
   teraShard: {
-    check: (mon, item, c) => (formatRules(c.ctx.sim, ruleFormat(c.ctx.rule)).champions
+    check: (mon, item, c) => (championsWithout(c.ctx, 'tera')
       || fixedTeraType(c.ctx.sim.Dex, mon.set.species) || mon.set.teraType === item.teraShard ? c.no
       : { ok: true, confirm: say(c.lang, 'panel.teraAsk', { mon: monName(mon, c.ctx.sim, c.names), type: typeName(item.teraShard, c.lang) }) }),
     ops: (mon, item, c) => [{ op: 'tera', ref: c.ref, type: item.teraShard }],
@@ -401,7 +411,9 @@ export const ITEM_CHANGES = Object.freeze({
   },
 });
 
-const noDynamax = ctx => formatRules(ctx.sim, ruleFormat(ctx.rule)).champions;
+const championsWithout = (ctx, gimmick) => formatRules(ctx.sim, ruleFormat(ctx.rule)).champions
+  && !(ctx.myGimmicks && gimmicksFor(ctx.myGimmicks, { rule: 'champions', region: 'galar', dynamax: true }).includes(gimmick));
+const noDynamax = ctx => championsWithout(ctx, 'dynamax');
 /** The ITEM_CHANGES row of an item (its field name), or null */
 export function itemChange(id) {
   const item = OUTSIDE_ITEMS[toID(id)];
@@ -446,6 +458,7 @@ export function itemDescription(id, sim, lang, gen = null) {
   if (kind === 'stone' || kind === 'evolve') return t('item.stone');
   const change = itemChange(key);
   if (change) return ITEM_CHANGES[change].text(OUTSIDE_ITEMS[key], t, lang);
+  if (Object.hasOwn(REPELS, key)) return t('item.repel');
   if (kind === 'treasure' || kind === 'field' || kind === 'key') return t(`item.${kind}`);
   return t('item.held');
 }
@@ -472,7 +485,7 @@ export function useCheck(mon, itemId, ctx, lang, party = [], format = DEFAULT_FO
       return item.oneMove ? { ok: true, moves, prompt: selectMove(lang) } : { ok: true };
     }
     let useful = false;
-    if (item.heal) useful ||= mon.hp !== null && mon.hp < maxHp(sim, mon.set, format);
+    if (item.heal) useful ||= mon.hp !== null && mon.hp < maxHp(sim, statSet(sim.Dex, mon, { autoPoints: ruleValues(ctx).champPoints011 }), format);
     if (item.cure) useful ||= !!mon.status && mon.status !== 'fnt' && (item.cure === 'all' || item.cure.includes(mon.status));
     return useful ? { ok: true } : no;
   }
@@ -505,6 +518,9 @@ export function useCheck(mon, itemId, ctx, lang, party = [], format = DEFAULT_FO
   if (result.ok && bag && (bag[id] ?? 0) < cost) return { ok: false, reason: say(lang, 'panel.needMore', { item: p(names.item(id), '이/가'), n: cost }) };
   return result;
 }
+
+const isRepel = id => Object.hasOwn(REPELS, toID(id));
+export const repelAction = id => ({ type: 'use', item: toID(id), ops: [{ op: 'item', item: toID(id), delta: -1, fromBag: true, repel: REPELS[toID(id)] }] });
 
 /** Items used on the whole party, like Sacred Ash: no Pokemon to pick */
 export const partyWide = id => !!OUTSIDE_ITEMS[toID(id)]?.all;
@@ -544,7 +560,10 @@ function evItemFriendship(mon, item, ctx) {
   return amount ? [{ op: 'friendship', ref, source, amount }] : [];
 }
 
-export const canHold = (id, sim, holder = null, gen = null) => !NOT_HOLDABLE.has(itemKind(itemAs(holder, id), sim, ABSENT_TRADE_EVOLUTION, gen)) && !isDexItem(holder, id);
+export function canHold(id, sim, holder = null, gen = null) {
+  const as = itemAs(holder, id), engine = sim.Dex.items.get(as);
+  return !NOT_HOLDABLE.has(itemKind(as, sim, ABSENT_TRADE_EVOLUTION, gen)) && !isDexItem(holder, id) && usableItem(engine);
+}
 
 export function holdableItems(state, sim, gen = null) {
   return Object.entries(state.bag ?? {}).filter(([id, n]) => n > 0 && canHold(id, sim, state, gen)).map(([id]) => id);
@@ -565,6 +584,8 @@ export const actions = {
   nickname: (mon, name) => ({ type: 'nickname', ops: [{ op: 'nickname', ref: refOf(mon), name: String(name ?? '').trim() }] }),
 
   evolveLock: (mon, locked) => ({ type: 'evolvelock', ops: [{ op: 'evolvelock', ref: refOf(mon), locked: locked === true }] }),
+
+  points: (mon, points) => ({ type: 'points', ops: [{ op: 'points', ref: refOf(mon), points: tidyPoints(points) }] }),
   give: (mon, item) => ({ type: 'hold', ops: [{ op: 'hold', ref: refOf(mon), item: itemId(item), fromBag: true }] }),
   take: mon => ({ type: 'hold', ops: [{ op: 'hold', ref: refOf(mon), item: '', fromBag: true }] }),
   /** Throwing away n of an item from the bag */
@@ -780,6 +801,7 @@ export function bagMenu(id, { locked = false, sim, state, trade, gen = null }, l
   if (isRod(toID(id))) return [r('use', 'use', locked || !hatchedParty(state).length), r('cancel', 'cancel')];
 
   if (kind === 'key' && itemChange(id)) return [r('use', 'use', locked || !state.party.length), r('cancel', 'cancel')];
+  if (isRepel(id)) return [r('use', 'use', locked), r('toss', 'toss', locked), r('cancel', 'cancel')];
   if (NOT_TOSSABLE.has(kind)) return null;
   if (isDexItem(state, id)) return [r('use', 'use'), r('cancel', 'cancel')];
   const list = [];
@@ -819,7 +841,7 @@ export function slotView(mon, ctx, state, lang) {
   }
   const names = namesFor(lang, sim);
   const species = sim.Dex.species.get(heldItemForm(sim.Dex, mon.set).species);
-  const max = maxHp(sim, mon.set, stateFormat(state)); // in the rule the state's HP is in (ruleOf)
+  const max = maxHp(sim, statSet(sim.Dex, mon, state), stateFormat(state)); // in the rule the state's HP is in (ruleOf), with its stat points (Champions)
   const hp = mon.hp === null || mon.hp === undefined ? max : Math.max(0, mon.hp);
   const ratio = max ? hp / max : 0;
   return {
@@ -833,16 +855,26 @@ export function slotView(mon, ctx, state, lang) {
 
 export const pokeapiItemUrl = id => pokeapiItemFile(toID(id));
 
-const BAG_FRAMES = new Map(bagIcons.items.textures[0].frames.map(f => [f.filename, f]));
 export function itemIcon(id, sim) {
   const key = toID(id);
   const move = tmMove(key);
-  const frame = BAG_FRAMES.get(move ? `tm_${toID(sim.Dex.moves.get(move).type)}` : key);
+  const disc = move ? `tm_${toID(sim.Dex.moves.get(move).type)}` : null;
+  const picture = disc && BAG_FRAMES.has(disc) ? { frame: disc } : itemPictureOf(key);
 
   const mark = machineMark(key);
-  if (frame) return { sheet: 'pokerogue', x: frame.frame.x, y: frame.frame.y, w: frame.frame.w, h: frame.frame.h, ox: frame.spriteSourceSize.x, oy: frame.spriteSourceSize.y, ...(mark ? { mark } : {}) };
-  const url = pokeapiItemUrl(key);
-  return url ? { url } : null;
+  if (picture?.frame) {
+    const frame = BAG_FRAMES.get(picture.frame);
+    return { sheet: 'pokerogue', x: frame.frame.x, y: frame.frame.y, w: frame.frame.w, h: frame.frame.h, ox: frame.spriteSourceSize.x, oy: frame.spriteSourceSize.y, ...(mark ? { mark } : {}) };
+  }
+  return picture?.url ? { url: picture.url } : null;
+}
+
+/** Effects whose items carry a mark on the picture's corner */
+const TOOL_MARKS = Object.freeze(['taunt', 'distract']);
+
+function portraitOf(mon, sim) {
+  const species = sim.Dex.species.get(heldItemForm(sim.Dex, mon.set).species);
+  return { spriteId: spriteIdOf(species) || species.id, shiny: !!mon.set.shiny };
 }
 
 export const BAG_GROUPS = Object.freeze(['medicine', 'ball', 'battle', 'tm', 'other', 'treasure', 'key']); // labels: screen text panel.group.<group>
@@ -862,10 +894,17 @@ export function bagView(state, sim, lang, trade, gen = null) {
     const kind = itemKind(as, sim, trade, gen);
 
     const info = kind === 'custom' ? customInfo(state, id) : null;
-    const owner = ITEM_EFFECTS_READY && info?.owner ? ownerName(state, id, species => displayName(sim.Dex, names, species, '')) : '';
-    const tag = ITEM_EFFECTS_READY ? [info?.effect && say(lang, `panel.tag.${info.effect}`), owner].filter(Boolean).join(' · ') : '';
-    return { id, count, name: itemLabel(state, id, names, { bag: true }), kind, icon: kind === 'custom' ? { emoji: info?.emoji ?? '' } : itemIcon(as, sim),
-      group: bagGroup(as, sim, trade, gen), ...(tag ? { tag } : {}), as };
+    const name = itemLabel(state, id, names, { bag: true });
+
+    const mon = cheerMonOf(state, sim.Dex, info);
+    const portrait = mon ? portraitOf(mon, sim) : null;
+    const monName = species => displayName(sim.Dex, names, species, '');
+    const twin = portrait && [...state.party ?? [], ...state.box ?? []].filter(m => !isEgg(m) && portraitOf(m, sim).spriteId === portrait.spriteId).length > 1;
+    const shown = !info?.owner || (mon && !twin) ? '' : info.effect === 'cheer' ? ownerName(state, id, monName) : characterName(info.owner, lang);
+    const owner = shown && (mon || !namesOwner(name, [shown, ...ownerSpellings(state, sim.Dex, info, text => speciesName(text))])) ? shown : '';
+    const mark = kind === 'custom' && TOOL_MARKS.includes(info?.effect) ? info.effect : null;
+    return { id, count, name, kind, icon: kind === 'custom' ? { emoji: info?.emoji ?? '', ...(mark ? { tool: mark } : {}) } : itemIcon(as, sim),
+      group: bagGroup(as, sim, trade, gen), ...(owner && !mon ? { owner } : {}), ...(portrait ? { portrait: { ...portrait, ...(owner ? { name: owner } : {}) } } : {}), as };
   }).sort((a, b) => (a.group === 'other' && b.group === 'other' ? (OTHER_RANK[a.kind] ?? 9) - (OTHER_RANK[b.kind] ?? 9) : 0) || rank(a.as) - rank(b.as) || (a.kind === 'tm' && b.kind === 'tm' ? machineOrder(a.as, b.as) : a.name.localeCompare(b.name, lang)))
     .map(({ as, ...row }) => row);
   return BAG_GROUPS.map(group => ({ group, label: say(lang, `panel.group.${group}`), items: rows.filter(r => r.group === group) })).filter(g => g.items.length);
@@ -923,7 +962,8 @@ export function panelModel({ state, ctx, lang, locked = false, resume = false, d
 
     breedPill: (!locked && hatched(state.party).length >= 2) || !!state.breeding,
     pairShown: !ui.pairHidden || ui.select?.mode === 'breed',
-    badges: badgeCaseModel(state, lang, { gym: ui.gym, debug, locked, icon: id => itemIcon(id, sim), monLabel: mon => displayName(sim.Dex, namesFor(lang, sim), mon.species, mon.name) }),
+    badges: badgeCaseModel(state, lang, { gym: ui.gym, debug, locked, icon: id => itemIcon(id, sim), monLabel: mon => displayName(sim.Dex, namesFor(lang, sim), mon.species, mon.name),
+      games: ctx.badgeGames ?? {} }),
     picked: ui.ask?.uid ?? ui.menu?.uid ?? ui.select?.uid ?? ui.menu?.item ?? ui.select?.item ?? ui.count?.item ?? null,
 
     window: (screen && !ui.message ? screen.window : null) ?? windowOf(ui, lang, sim),
@@ -933,10 +973,9 @@ export function panelModel({ state, ctx, lang, locked = false, resume = false, d
 
 function pickView(kind, state, ctx, lang, locked) {
   const mons = hatched(state.party);
-  const why = kind === 'train' ? mon => trainBlock(mon, ctx, locked) : mon => (locked ? 'battle' : canPet(mon) ? null : 'fainted');
-  const blocks = mons.map(why);
+  const blocks = mons.map(mon => trainBlock(mon, locked));
 
-  const all = locked ? 'battle' : kind === 'train' && !effortOn(ctx.sim, ruleFormat(ctx.rule)) ? 'noEffort' : null;
+  const all = locked ? 'battle' : null;
   const hint = kind === 'train' ? (all ? `panel.trainWhy.${all}` : 'panel.trainHint') : (all === 'battle' ? 'panel.amieLocked' : 'panel.amieHint');
   return { kind, hint, slots: mons.map((mon, i) => ({ ...slotView(mon, ctx, state, lang), off: !!blocks[i] })) };
 }
@@ -945,7 +984,7 @@ const addable = (state, locked) => ({ party: !locked && state.party.length < PAR
 
 function healChanges(state, ctx) {
   const { sim } = ctx, format = stateFormat(state);
-  const look = mon => JSON.stringify([mon.hp ?? maxHp(sim, mon.set, format), mon.status || '', mon.set.moves.map(m => movePp(sim, mon, m, format).pp)]);
+  const look = mon => JSON.stringify([mon.hp ?? maxHp(sim, statSet(sim.Dex, mon, state), format), mon.status || '', mon.set.moves.map(m => movePp(sim, mon, m, format).pp)]);
   const healed = clone(state);
   healParty(healed, ctx);
 
@@ -1072,7 +1111,7 @@ function reduceRaw(ui, hit, env) {
     }
     case 'resume': return { ui: folded(calm(ui)), effect: { kind: 'resume' } };
 
-    case 'msg': return ui.message?.then ? { ui: folded(calm(ui)), effect: ui.message.then } : { ui: { ...ui, message: null }, effect: null };
+    case 'msg': return { ui: { ...ui, message: null }, effect: null };
     case 'no': return { ui: { ...ui, ask: null }, effect: null };
 
     case 'lab': return labView(state, sim, w.lang, { here: labHere }).pill || ui.lab ? { ui: { ...calm(ui), lab: !ui.lab }, effect: null } : same;
@@ -1103,10 +1142,22 @@ function reduceRaw(ui, hit, env) {
         if (locked || !ask.items.every(id => state.bag?.[id] > 0)) return { ui: calm(ui), effect: null };
         return { ui: calm(ui), effect: { kind: 'queue', action: actions.lab(ask.items, labWhere(labHere).lab?.id), after: w.t('panel.lab.sent', { item: w.p(labName(ask.items, w), '을/를') }) } };
       }
-      const mon = findIn(box, ask.uid) ?? findIn(party, ask.uid);
+      const mon = ask.kind === 'use' ? findIn(party, ask.uid) : findIn(box, ask.uid) ?? findIn(party, ask.uid);
       if (!mon) return { ui: { ...ui, ask: null }, effect: null };
-            // Ability Capsule / Patch: "change it?" -> yes
-      if (ask.kind === 'use') return { ui: calm(ui), effect: useEffect(mon, ask.item, ctx, w) };
+
+      if (ask.kind === 'use') {
+
+        if (locked || !(state.bag?.[ask.item] > 0)) return { ui: calm(ui), effect: null };
+        const item = storyDisc(state, ask.item) ?? ask.item;
+        const check = useCheck(mon, item, ctx, w.lang, state.party, stateFormat(state), state.bag, state.box);
+        if (!check.ok) return { ui: { ...calm(ui), message: { text: check.reason } }, effect: null };
+
+        if (!check.confirm) return { ui: calm(ui), effect: null };
+
+        const to = abilityChange(sim, mon, item), { to: _asked, ...asked } = ask;
+        if (check.confirm !== ask.text || (ask.to && toID(to) !== toID(ask.to))) return { ui: { ...calm(ui), ask: { ...asked, text: check.confirm, ...(to ? { to } : {}) } }, effect: null };
+        return { ui: calm(ui), effect: useEffect(mon, ask.item, ctx, w) };
+      }
       if (ask.kind !== 'release') return { ui: { ...ui, ask: null }, effect: null };
       return { ui: { ...ui, ask: null }, effect: { kind: 'queue', action: actions.release(mon), after: w.t('panel.bye', { mon: w.mon(mon) }) } };
     }
@@ -1138,7 +1189,7 @@ function reduceRaw(ui, hit, env) {
     }
     case 'train': {
       const mon = findIn(party, hit.uid);
-      if (!mon || trainBlock(mon, ctx, locked)) return same;
+      if (!mon || trainBlock(mon, locked)) return same;
       return { ui: calm(ui), effect: { kind: 'train', uid: mon.uid } };
     }
 
@@ -1275,7 +1326,10 @@ function slotPress(ui, hit, { state, ctx, locked, debug, panel, w }) {
         if (check.partners) return { ui: { ...calm(ui), select: { mode: 'fuse', uid: mon.uid, item: select.item, list: check.partners, text: check.prompt } }, effect: null };
 
         if (check.choices) return { ui: chooseMenu(calm(ui), mon, select.item, check, t), effect: null };
-        if (check.confirm) return { ui: { ...calm(ui), ask: { kind: 'use', uid: mon.uid, item: select.item, text: check.confirm } }, effect: null };
+        if (check.confirm) {
+          const to = abilityChange(sim, mon, disc ?? select.item);
+          return { ui: { ...calm(ui), ask: { kind: 'use', uid: mon.uid, item: select.item, text: check.confirm, ...(to ? { to } : {}) } }, effect: null };
+        }
         return { ui: calm(ui), effect: useEffect(mon, select.item, ctx, w) };
       }
 
@@ -1305,7 +1359,7 @@ function labPick(ui, id, first, { state, w }) {
   return { ui: { ...ui, ask: { kind: 'lab', items, text: t('panel.lab.ask', { item: p(labName(items, w), '을/를') }) } }, effect: null };
 }
 
-function optionPress(ui, hit, { state, ctx, panel, w }) {
+function optionPress(ui, hit, { state, ctx, panel, w, locked = false }) {
   const { sim } = ctx;
   const { t, p } = w;
   if (hit.id === 'cancel') {
@@ -1374,6 +1428,10 @@ function optionPress(ui, hit, { state, ctx, panel, w }) {
     if (hit.id === 'use' && isDexItem(state, item)) return { ui: { ...calm(ui), tab: 'travel', sub: 'dex', screen: null }, effect: null };
 
     if (hit.id === 'use' && isRod(toID(item))) return hatchedParty(state).length ? { ui: calm(ui), effect: { kind: 'fish', rod: toID(item) } } : { ui: calm(ui), effect: null };
+    if (hit.id === 'use' && isRepel(item)) {
+      if (locked || !(state.bag?.[toID(item)] > 0)) return { ui: calm(ui), effect: null };
+      return { ui: calm(ui), effect: { kind: 'queue', action: repelAction(item), after: t('panel.repelUsed', { item: p(w.label(item), '을/를') }) } };
+    }
     if (hit.id === 'use' && partyWide(item)) {
 
       if (!state.party.some(m => m.hp === 0)) return { ui: { ...calm(ui), message: { text: noEffect(w.lang) } }, effect: null };
@@ -1391,13 +1449,24 @@ function optionPress(ui, hit, { state, ctx, panel, w }) {
 }
 
 export const SUMMARY_PAGES = Object.freeze(['profile', 'stats', 'moves']);
-export const STAT_MODES = Object.freeze(['stats', 'ivs', 'evs']);
-export const statModes = ctx => STAT_MODES.filter(mode => mode !== 'evs' || effortOn(ctx.sim, ruleFormat(ctx.rule)));
+
+const STAT_MODES = Object.freeze(['stats', 'ivs', 'evs', 'points']);
+const championsCtx = ctx => formatRules(ctx.sim, ruleFormat(ctx.rule)).champions;
+export const statModes = ctx => STAT_MODES.filter(mode => (mode === 'evs' ? effortOn(ctx.sim, ruleFormat(ctx.rule)) : mode === 'points' ? championsCtx(ctx) : true));
 
 export const summaryScreen = (mon, where) => ({ kind: 'summary', uid: mon.uid, where, page: SUMMARY_PAGES[0], stat: STAT_MODES[0], move: 0 });
 export const rememberScreen = mon => ({ kind: 'remember', uid: mon.uid, move: 0 });
 
-export const screenTab = screen => (screen?.kind === 'summary' && screen.where === 'box' ? 'box' : 'party');
+export const pointsOpen = (state, ctx, locked) => !locked && formatRules(ctx.sim, stateFormat(state)).champions;
+
+const pointsScreen = (mon, back, state, ctx) => {
+  const start = { ...pointsOf(ctx.sim.Dex, mon, !!state.autoPoints) ?? {} };
+  return { kind: 'points', uid: mon.uid, where: back?.where, back, start, draft: { ...start }, ask: false };
+};
+const samePoints = (a, b) => STATS.every(s => (a?.[s] ?? 0) === (b?.[s] ?? 0));
+export const pointsChanged = screen => !samePoints(screen.start, screen.draft);
+
+export const screenTab = screen => ((screen?.kind === 'summary' || screen?.kind === 'points') && screen.where === 'box' ? 'box' : 'party');
 
 export const ASKING = new Set(['ask', 'pick', 'forget', 'giveup']);
 
@@ -1406,11 +1475,18 @@ export function liveScreen(screen, { state, ctx, locked = false }) {
   const party = findIn(state.party, screen.uid), mon = party ?? findIn(state.box, screen.uid);
   if (!mon || isEgg(mon)) return null;
   if (screen.kind === 'summary') return screen;
+
+  if (screen.kind === 'points') return pointsOpen(state, ctx, locked) ? screen : liveScreen(screen.back ?? null, { state, ctx, locked });
   if (locked || !party) return null;
   if (screen.kind === 'remember') return canRemember(ctx, mon, state) ? screen : null;
   if (screen.kind !== 'learn' || !ASKING.has(screen.step)) return screen;
   if (screen.source.kind === 'levelup') return mon.pending?.moves?.includes(screen.move) ? screen : null;
   if (mon.set.moves.includes(screen.move)) return null;
+
+  if (screen.source.kind === 'remember') {
+    const list = rememberableMoves(ctx, mon, state);
+    if (!list.some(m => m.move === screen.move)) return list.length ? rememberScreen(mon) : null;
+  }
   return screen.source.kind !== 'tm' || state.bag?.[screen.source.item] > 0 ? screen : null;
 }
 
@@ -1424,6 +1500,31 @@ const decide = (ui, mon, screen, result) => {
   const action = learnAction(mon, screen.move, screen.source, result);
   return action ? { ui, effect: { kind: 'queue', action, screen } } : { ui: { ...ui, screen }, effect: null };
 };
+
+function pointsPress(ui, hit, { mon, screen, set, w }) {
+  const draft = screen.draft, left = POINT_TOTAL_MAX - pointsTotal(draft);
+  const back = { ui: { ...calm(ui), screen: screen.back ?? null }, effect: null };
+  const put = (stat, value) => {
+    if (!STATS.includes(stat) || !Number.isFinite(value)) return { ui, effect: null };
+    const now = draft[stat] ?? 0, to = Math.max(0, Math.min(POINT_STAT_MAX, now + left, Math.round(value)));
+    return to === now ? { ui, effect: null } : set({ draft: tidyPoints({ ...draft, [stat]: to }), ask: false });
+  };
+  if (screen.ask) {
+    if (hit.t === 'scPtQuit') return back;
+    if (hit.t === 'scPtStay' || hit.t === 'scBack' || hit.t === 'scPtCancel') return set({ ask: false });
+    return { ui, effect: null };
+  }
+  switch (hit.t) {
+    case 'scPtStep': return put(hit.stat, (draft[hit.stat] ?? 0) + Math.sign(hit.d || 0));
+    case 'scPtSet': return put(hit.stat, hit.v);
+    case 'scPtReset': return samePoints(draft, {}) ? { ui, effect: null } : set({ draft: {} });
+    case 'scBack': case 'scPtCancel': return pointsChanged(screen) ? set({ ask: true }) : back;
+    case 'scPtOk':
+      if (!pointsChanged(screen)) return back;
+      return { ui, effect: { kind: 'queue', action: actions.points(mon, draft), screen: screen.back ?? null, after: w.t('panel.points.done', { mon: w.mon(mon) }) } };
+    default: return { ui, effect: null };
+  }
+}
 
 export function learnOpen(ui, mon, move, source) {
   const screen = { kind: 'learn', uid: mon.uid, move, source, step: 'ask', show: 0 };
@@ -1443,13 +1544,14 @@ export function levelUpNext(ui, mon) {
   return { ui: { ...ui, screen: null }, effect: null };
 }
 
-function screenPress(ui, hit, { state, ctx }) {
+function screenPress(ui, hit, { state, ctx, locked, w }) {
   const screen = ui.screen;
   const same = { ui, effect: null };
   if (!screen) return same;
   const mon = findIn(state.party, screen.uid) ?? findIn(state.box, screen.uid);
   if (!mon) return { ui: { ...ui, screen: null }, effect: null };
   const set = patch => ({ ui: { ...ui, screen: { ...screen, ...patch } }, effect: null });
+  if (screen.kind === 'points') return pointsPress(ui, hit, { mon, screen, set, w });
   if (hit.t === 'scRename') return screen.kind === 'summary' ? { ui, effect: { kind: 'rename', uid: mon.uid } } : same;
 
   if (hit.t === 'scBack') {
@@ -1462,6 +1564,7 @@ function screenPress(ui, hit, { state, ctx }) {
   if (screen.kind === 'summary') {
     if (hit.t === 'scPage' && SUMMARY_PAGES.includes(hit.page)) return set({ page: hit.page });
     if (hit.t === 'scStat' && statModes(ctx).includes(hit.mode)) return set({ stat: hit.mode });
+    if (hit.t === 'scPoints' && !isEgg(mon) && pointsOpen(state, ctx, locked)) return { ui: { ...calm(ui), screen: pointsScreen(mon, screen, state, ctx) }, effect: null };
     if (hit.t === 'scMove' && mon.set.moves[hit.i]) return set({ move: hit.i });
     if (hit.t === 'scLock' && !isEgg(mon) && !evolutionHeld(ctx.sim.Dex, pairMon(mon))) return { ui, effect: { kind: 'queue', action: actions.evolveLock(mon, mon.evolveLocked !== true) } };
     if (hit.t === 'scNav') {
@@ -1479,7 +1582,9 @@ function screenPress(ui, hit, { state, ctx }) {
   if (screen.kind === 'remember') {
     const list = rememberableMoves(ctx, mon, state);
     if (hit.t === 'scMove' && list[hit.i]) return set({ move: hit.i });
-    if (hit.t === 'scRemember' && list[screen.move]) return learnOpen(ui, mon, list[screen.move].move, { kind: 'remember' });
+
+    const shown = list[Math.min(screen.move ?? 0, list.length - 1)];
+    if (hit.t === 'scRemember' && shown) return learnOpen(ui, mon, shown.move, { kind: 'remember' });
     return same;
   }
   // the learn screen

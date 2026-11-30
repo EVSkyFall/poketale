@@ -1,5 +1,5 @@
 // from pokerogue src/phases/exp-phase.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/phases/show-party-exp-bar-phase.ts @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/phases/level-up-phase.ts @ 7d7da4a8 (AGPL-3.0-only)
 
@@ -56,7 +56,7 @@ export class BattleLevel {
 
   async updateLevel(side, { level, hp, maxhp }) {
     const info = this.playerInfo(side), p = this.scene.pokemon[side];
-    setLevelDisplay(info, level, level >= MAX_LEVEL);
+    setLevelDisplay(info, level, level >= MAX_LEVEL, true); // EXP may already have drawn this display.
     if (info.exp) info.exp.levelShown = Math.max(info.exp.levelShown, level);
     info.mon.level = p.mon.level = level;
     await this.scene.hpChange(side, hp, maxhp);

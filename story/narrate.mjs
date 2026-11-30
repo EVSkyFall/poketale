@@ -1,13 +1,18 @@
 import { toID } from '../engine/mon.mjs';
+import { ABILITIES_FROM } from '../engine/era.mjs';
 import { nicknamed } from './ai-names.mjs';
-import { TOOL_TURNS } from './tools.mjs';
 import { BAG_ITEMS, onNoPokemon } from '../engine/bag.mjs';
 
 const USER = '{{user}}';
 
 const SIDE = { p1: 'mine', p2: 'theirs', p3: 'mine', p4: 'theirs' };
 
-export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null } = {}) {
+export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illusions = null } = {}) {
+
+  const disguises = new Map((Array.isArray(illusions) ? illusions : []).filter(x => Number.isInteger(x?.at) && x.species).map(x => [x.at, x]));
+  const masked = new Map(); // my side's disguised Pokemon named inside the range (maskNotes)
+  const stints = [];
+  let inRange = false;
   const at = new Map();
   const met = [];
   const sent = new Set(); // Pokemon already in summary.sent (coming back in is not a new send-out)
@@ -31,6 +36,8 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null } = {
   const lines = log ?? [];
   const end = Math.min(to, lines.length);
   const illusion = new Set(lines.filter(l => l.startsWith('|replace|')).map(l => SIDE[/^(p\d)/.exec(l.split('|')[2] ?? '')?.[1]]).filter(Boolean));
+  // The battle's generation, from its log's last |gen| line, else the dex's
+  const gen = Number(lines.findLast(l => typeof l === 'string' && l.startsWith('|gen|'))?.split('|')[2]) || dex?.gen || undefined;
   const identOf = ident => /^(p\d)([a-z]?):\s*(.*)$/.exec(ident).slice(1); // [player, position letter or '', name]
   const meet = (player, name) => {
     const mon = { player, side: SIDE[player], ident: name, species: name, seat: null, hp: null, maxhp: null };
@@ -45,10 +52,14 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null } = {
 
   const shown = new Map();
   const ref = mon => {
-    const r = { species: mon.species, nick: nickOf(mon), side: mon.side, seat: mon.seat, player: mon.player };
-    shown.set(`${r.side} ${r.seat} ${r.species} ${r.nick}`, r);
+    const r = { species: mon.species, nick: nickOf(mon), side: mon.side, seat: mon.seat, player: mon.player,
+      ...(mon.real ? { real: mon.real } : {}), ...(mon.secret ? { secret: mon.secret } : {}) };
+    const key = `${r.side} ${r.seat} ${r.species} ${r.nick}${r.real ? ` ${r.real.species} ${r.real.nick}` : ''}`;
+    shown.set(key, r);
+    if (r.real && inRange) masked.set(key, r);
     return r;
   };
+  const realOf = entry => ({ species: entry.species, nick: nickOf({ ident: entry.name ?? '', species: entry.species }) });
   const setHp = (mon, text) => {
     const [hp, maxhp] = String(text).split(' ')[0].split('/').map(Number);
     const before = mon.maxhp ? mon.hp / mon.maxhp : null;
@@ -64,7 +75,7 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null } = {
     const [player, letter, name] = identOf(ident);
     return (letter && at.get(player + letter)) || named(player, name) || null;
   };
-  const types = typeWatch(dex, seen, () => [...at.values()]);
+  const types = typeWatch(dex, seen, () => [...at.values()], gen);
 
   const guardOf = mon => {
     if (!mon) return null;
@@ -93,6 +104,7 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null } = {
     const [, cmd, ...args] = line.split('|');
     if (cmd === 'split') { split = 2; continue; }
     const live = i >= from; // collected as events inside the range (HP is always tracked)
+    inRange = live;
     if (cmd === '') residual = true;
     else if (cmd === 'turn' || cmd === 'move') residual = false;
 
@@ -157,7 +169,16 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null } = {
       met.push(mon);
       mon.species = args[1].split(',')[0];
       mon.seat = player + letter;
-      Object.assign(mon, { known: false, guards: [] }); // a new stint: an Illusion may hide it again
+      Object.assign(mon, { known: false, guards: [], real: null, secret: null, stint: null }); // a new stint: an Illusion may hide it again
+      const real = disguises.get(i);
+      if (real && !(toID(real.species) === toID(mon.species) && nickOf({ ident: real.name ?? '', species: real.species }) === nickOf(mon))) {
+        if (mon.side === 'mine') mon.real = realOf(real);
+        else {
+          mon.secret = realOf(real);
+          mon.stint = { was: ref(mon), mon: { ...realOf(real), side: mon.side, seat: mon.seat, player: mon.player }, broken: false };
+          stints.push(mon.stint);
+        }
+      }
       at.set(mon.seat, mon);
       setHp(mon, args[2]);
       if (live && !sent.has(mon)) { sent.add(mon); summary.sent.push(ref(mon)); }
@@ -176,7 +197,9 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null } = {
     case 'replace': {
 
       const mon = who(args[0]);
-      const was = ref(mon);
+      const was = ref({ ...mon, real: null, secret: null }); // the look it had (the reveal says it by that alone)
+      if (mon.stint) mon.stint.broken = true;
+      Object.assign(mon, { real: null, secret: null, stint: null });
       mon.ident = identOf(args[0])[2];
       mon.species = args[1].split(',')[0];
       for (const guard of mon.guards ?? []) guard.state = 'disguised';
@@ -313,7 +336,8 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null } = {
 
     case '-story-tool': {
       const trainer = tagArg(args, 'trainer') ?? null;
-      const event = { type: 'tool', mon: ref(who(args[0])), item: args[2], label: args[3], tag: args[4], trainer, failed: args.includes('[fail]') };
+      const held = tagArg(args, 'held'); // engine/bag.mjs fireHeld: its holder, fired as it came out
+      const event = { type: 'tool', mon: ref(who(args[0])), item: args[2], label: args[3], tag: args[4], trainer, failed: args.includes('[fail]'), ...(held ? { holder: ref(who(held)) } : {}) };
       push(event);
       causes('tool', args[2], event); // cheer: its plain -boost lines right after it
       break;
@@ -411,7 +435,12 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null } = {
       later.set(to, mover ?? null);
     } else if (cmd === 'replace') for (const guard of later.get(player + letter)?.guards ?? []) guard.state = 'disguised';
   }
-  return { turns: turns.filter(t => t.events.length), summary, players, illusion: [...illusion], mons: [...shown.values()] };
+  const out = { turns: turns.filter(t => t.events.length), summary, players, illusion: [...illusion], mons: [...shown.values()], ...(gen ? { gen } : {}) };
+  if (!disguises.size) return out;
+
+  const hidden = new Map();
+  for (const s of stints.filter(one => !one.broken)) hidden.set(`${s.was.seat?.slice(0, 2)} ${s.was.species} ${s.was.nick} ${s.mon.species} ${s.mon.nick}`, { was: s.was, mon: s.mon });
+  return { ...out, masked: [...masked.values()], hidden: [...hidden.values()] };
 }
 
 function causeOf(cmd, args, types) {
@@ -439,7 +468,7 @@ const NORMALIZE_KEEP = new Set([...ATE_KEEP, 'hiddenpower', 'struggle']);
 
 const UMBRELLA_WEATHER = new Set(['SunnyDay', 'DesolateLand', 'RainDance', 'PrimordialSea']);
 
-function typeWatch(dex, seen, field = () => []) {
+function typeWatch(dex, seen, field = () => [], gen = dex?.gen) {
   const none = { line() {}, cause: () => null };
   if (!dex) return none;
 
@@ -452,7 +481,9 @@ function typeWatch(dex, seen, field = () => []) {
   };
   const lost = (mon, ability = '?') => { if (mon) Object.assign(of(mon), { ability, changed: true }); };
   const speciesOf = mon => dex.species.get(of(mon).species ?? mon.species);
-  const mayHave = (mon, ids) => Object.values(speciesOf(mon).abilities ?? {}).some(name => ids.includes(toID(name)));
+
+  const abilitiesOn = !(gen >= 1 && gen < ABILITIES_FROM);
+  const mayHave = (mon, ids) => abilitiesOn && Object.values(speciesOf(mon).abilities ?? {}).some(name => ids.includes(toID(name)));
   const typesOf = mon => {
     const s = of(mon);
     if (s.tera && s.tera !== 'Stellar') return [s.tera];
@@ -487,12 +518,14 @@ function typeWatch(dex, seen, field = () => []) {
     default: if (move.onModifyType) return null;
     }
 
-    if (s.ability === '?') return null;
-    const abilities = s.ability === null ? Object.values(species.abilities ?? {}).map(toID) : [s.ability].filter(Boolean);
-    for (const id of abilities) {
-      const ability = dex.abilities.get(id);
-      if (!ability.onModifyType) continue;
-      if (!ATE.has(id) || type === 'Normal') return null;
+    if (abilitiesOn) {
+      if (s.ability === '?') return null;
+      const abilities = s.ability === null ? Object.values(species.abilities ?? {}).map(toID) : [s.ability].filter(Boolean);
+      for (const id of abilities) {
+        const ability = dex.abilities.get(id);
+        if (!ability.onModifyType) continue;
+        if (!ATE.has(id) || type === 'Normal') return null;
+      }
     }
     if (s.electrify === turn || (deluge === turn && type === 'Normal')) type = 'Electric';
     return !type || type === 'Stellar' || type === '???' ? null : type;
@@ -507,7 +540,7 @@ function typeWatch(dex, seen, field = () => []) {
 
   const skinOf = (cmd, target) => {
     const move = dex.moves.get(moveId ?? '');
-    if (!moveUser || !move.exists || move.onModifyType || move.isZ || of(moveUser).dynamax || of(moveUser).electrify === turn || deluge === turn) return null;
+    if (!abilitiesOn || !moveUser || !move.exists || move.onModifyType || move.isZ || of(moveUser).dynamax || of(moveUser).electrify === turn || deluge === turn) return null;
     if (move.id === 'terablast' && of(moveUser).tera) return null;
     const list = typesOf(target);
     const options = [];
@@ -672,9 +705,14 @@ const FROM_EN = { psn: 'poison', tox: 'poison', brn: 'burn', recoil: 'recoil', c
 
 export function monText(mon, namer) {
   if (!mon) return 'Pokémon';
-  if (!mon.nick) return namer.species(mon.species);
-  return namer.seen('nick', mon.nick) ? mon.nick : nicknamed(mon.nick, namer.species(mon.species));
+  const name = !mon.nick ? namer.species(mon.species) : namer.seen('nick', mon.nick) ? mon.nick : nicknamed(mon.nick, namer.species(mon.species));
+
+  return mon.real ? `${name} (${monText(mon.real, namer)})` : name;
 }
+
+const looks = mon => ({ ...mon, real: null });
+
+const sentMonText = (mon, namer) => (mon?.real ? `${monText(mon.real, namer)}, disguised as ${monText(looks(mon), namer)} by ${namer.abilities('Illusion')}` : monText(mon, namer));
 
 function fromText(from, namer) {
   if (!from) return '';
@@ -774,7 +812,8 @@ const ILLUSION_SPECIES = new Set(['zorua', 'zoroark', 'zoruahisui', 'zoroarkhisu
 function reasonCtx(read, battle, own = null) {
   const halves = { theirs: [...(battle?.team ?? []), ...(battle?.foePartner?.team ?? [])], mine: [...(battle?.partner?.team ?? [])] };
   const mine = Array.isArray(own) ? own : [];
-  const mayIllude = set => (set?.ability ? toID(set.ability) === 'illusion' : ILLUSION_SPECIES.has(toID(set?.species)));
+  // No Illusion in generations 1-2, which have no abilities
+  const mayIllude = set => !(read?.gen >= 1 && read?.gen < ABILITIES_FROM) && (set?.ability ? toID(set.ability) === 'illusion' : ILLUSION_SPECIES.has(toID(set?.species)));
   const broken = new Set(read?.illusion ?? []);
   const count = (side, known, team) => {
     const n = known ? team.filter(mayIllude).length : null;
@@ -809,7 +848,7 @@ function eventText(e, namer, sides, ctx = reasonCtx(null, null)) {
   const rode = head => (e.effects?.length ? `${head} → ${e.effects.map(x => statText(x, mon, namer)).join(', ')}` : head);
   switch (e.type) {
   // these already say whose Pokemon it is
-  case 'switch': return sentOutText(ownerOf(e.mon, sides), monText(e.mon, namer), sides);
+  case 'switch': return sentOutText(ownerOf(e.mon, sides), sentMonText(e.mon, namer), sides);
   case 'move': {
 
     if (e.reveal?.length) {
@@ -914,15 +953,26 @@ function cantText(e, mon, namer) {
 }
 
 function toolText(e, mon, sides, namer) {
-  const target = e.trainer ?? mon(e.mon);
-  const used = `${sides.mine} used ${e.label} on ${target}`;
+
+  const used = e.holder ? `${mon(e.holder)} came out holding ${e.label}` : `${sides.mine} used ${e.label} on ${e.trainer ?? mon(e.mon)}`;
   if (e.failed) return `${used} → no effect`;
   const name = e.trainer ?? mon(e.mon); // the second mention: the namer gives no parentheses
-  if (e.tag === 'cheer') return e.effects?.length ? `${used} → ${e.effects.map(x => statText(x, mon, namer)).join(', ')}` : used;
-  if (e.tag === 'taunt') return `${used}. ${name} is taunted into attacking for ${TOOL_TURNS} turns`;
-  if (e.tag === 'distract') return `${used}. ${name} is distracted for ${TOOL_TURNS} turns`;
+
+  if (e.tag === 'cheer') return `${used} → ${cheerText(e.effects ?? [], name, mon, namer)}`;
+  if (e.tag === 'taunt') return `${used} → ${name} fell for the taunt`;
+  if (e.tag === 'distract') return `${used} → ${name} is distracted`;
   return used;
 }
+
+function cheerText(effects, name, mon, namer) {
+  const and = list => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+  const plain = effects.filter(x => x.kind === 'boost' && x.by > 0);
+  const rose = plain.filter(x => x.up).flatMap(x => x.stats), fell = plain.filter(x => !x.up).flatMap(x => x.stats);
+  const said = [rose.length && `${name}'s ${and(rose.map(s => STAT_FULL_EN[s] ?? s))} rose`, fell.length && `${name}'s ${and(fell.map(s => STAT_FULL_EN[s] ?? s))} fell`,
+    ...effects.filter(x => !plain.includes(x)).map(x => statText(x, mon, namer))].filter(Boolean);
+  return said.length ? said.join(', ') : 'no effect';
+}
+const STAT_FULL_EN = { atk: 'Attack', def: 'Defense', spa: 'Sp. Atk', spd: 'Sp. Def', spe: 'Speed' };
 
 export function keyLines(read, namer, sides = {}, { battle = null, own = null } = {}) {
   const who = sidesOf(read, sides, namer);
@@ -943,25 +993,39 @@ export function turnSpan(read) {
   return list.length ? { fromTurn: Math.min(...list), toTurn: Math.max(...list) } : null;
 }
 
-export function summaryLine(read, namer, { evolutions = [], sides = {} } = {}) {
+export function summaryLine(read, namer, { evolutions = [], sides = {}, ended = false } = {}) {
   const s = read.summary;
   const who = sidesOf(read, sides, namer);
-  const list = mons => mons.map(m => monText(m, namer)).join(', ') || '-';
+  const list = mons => mons.map(m => sentMonText(m, namer)).join(', ') || '-';
   const parts = [];
   for (const owner of OWNERS) {
     const sent = s.sent.filter(m => ownerOf(m, who) === owner);
     if (sent.length) parts.push(`${sentOutText(owner, list(sent), who)}.`);
   }
   for (const e of s.gimmicks ?? []) parts.push(`${gimmickText(e, namer, who)}.`);
-  const facts = endFacts(read, namer, { evolutions, sides });
+  const facts = endFacts(read, namer, { evolutions, sides, ended });
   return [...parts, ...(facts ? [facts] : [])].join(' ');
 }
 
-export function endFacts(read, namer, { evolutions = [], sides = {} } = {}) {
-  const s = read.summary;
+export function endReveals(read, namer, sides = {}) {
   const who = sidesOf(read, sides, namer);
   const mon = m => monName(m, namer, who);
-  const parts = [];
+
+  return (read.hidden ?? []).map(h => `${mon(h.was)} was really ${mon(h.mon)}, disguised by ${namer.abilities('Illusion')}.`);
+}
+
+export function maskNotes(read, namer, sides = {}) {
+  const who = sidesOf(read, sides, namer);
+
+  return (read.masked ?? []).map(m => `${ownedText(m, monText(looks(m), namer), who)} is really ${monText(m.real, namer)}, disguised by ${namer.abilities('Illusion')}.`);
+}
+
+export function endFacts(read, namer, { evolutions = [], sides = {}, ended = false } = {}) {
+  const s = read.summary;
+  const who = sidesOf(read, sides, namer);
+
+  const mon = m => monName(ended && m?.secret ? { ...m, species: m.secret.species, nick: m.secret.nick, secret: null } : m, namer, who);
+  const parts = ended ? endReveals(read, namer, sides) : [];
   if (s.fainted.length) parts.push(`Fainted: ${s.fainted.map(mon).join(', ')}.`);
   if (s.caught) parts.push(`Caught: ${mon(s.caught.mon)} with ${namer.items(s.caught.ball)}.`);
   else if (s.ran) parts.push('Ran away.');

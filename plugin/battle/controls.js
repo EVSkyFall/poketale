@@ -12,10 +12,10 @@ const ARROW_SPOT = 44;
 
 export const controlsCss = scope => `
   ${scope} .sw { position:relative; flex:none; width:44px; height:26px; padding:0; border:2px solid #7d93a4; border-radius:13px; background:#c3cfd8; cursor:pointer; }
-  ${scope} .sw::before { content:""; position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:#fff; box-shadow:0 1.5px 0 rgba(0,0,0,.25); transition:left .15s; }
+  ${scope} .sw::before { content:""; position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:#fff; box-shadow:0 0 0 1.5px #000, 0 2px 0 rgba(0,0,0,.25); transition:left .15s; }
   ${scope} .sw::after { content:""; position:absolute; left:50%; top:50%; width:52px; height:40px; transform:translate(-50%,-50%); }
-  ${scope} .sw[aria-checked="true"] { border-color:#1f6e4e; background:#2f9a6e; }
-  ${scope} .sw[aria-checked="true"]::before { left:20px; }
+  ${scope} .sw[aria-checked="true"] { border-color:#8e2835; background:linear-gradient(#ec5a64 0 46%, #8e2835 46% 54%, #f8fbfd 54%); }
+  ${scope} .sw[aria-checked="true"]::before { left:20px; background:radial-gradient(circle, #fff 0 3px, #8e2835 3.5px 5px, #fff 5.5px); box-shadow:0 0 0 1.5px #000; }
   ${scope} .sw:disabled { opacity:.45; cursor:default; }
   ${scope} .step { display:flex; align-items:center; gap:4px; }
   ${scope} .step .arr { position:relative; flex:none; width:30px; height:30px; padding:0; display:flex; align-items:center; justify-content:center;
@@ -209,11 +209,11 @@ export const genSegmentCss = scope => `
   ${scope} .seg .gen[aria-checked="true"].off { color:#fff; }
   ${scope} .seg .gen .ga:disabled { cursor:default; }`;
 
-export function genSegmentControl({ list, gens, value, label, change, words }) {
+export function genSegmentControl({ list, gens, value, label, change, words, start = gens[0] }) {
   const el = make('span', 'seg gen-seg');
   el.setAttribute('role', 'radiogroup'); el.setAttribute('aria-label', label);
   const isGen = v => gens.includes(v);
-  let now = value, number = isGen(value) ? value : gens[0], off = false;
+  let now = value, number = isGen(value) ? value : start, off = false;
   const buttons = list.map(([v, text]) => {
     const b = make('button', '', { type: 'button', textContent: text });
     b.setAttribute('role', 'radio'); b.dataset.id = String(v);

@@ -2,6 +2,8 @@ import { esc } from './card.mjs';
 import { say } from './screen-text.mjs';
 import { BASE_TEXT, z } from './panel-zoom.mjs';
 
+export const RANK_FONT = 'BattleViewEmerald';
+
 const C = '.x-risu-pkbp';
 
 const STARS = [[34, 30, 26, 0.05], [66, 38, 18, 0.2], [44, 68, 22, 0.32], [70, 66, 15, 0.44], [26, 60, 13, 0.54], [58, 22, 16, 0.64]];
@@ -26,6 +28,10 @@ export const BADGE_CSS = [
   `${C}-grow${C}-gchamp{border-color:#d2a72c;box-shadow:0 2px 0 #b08a1e;background:#fffbea;}`,
   `${C}-grow${C}-gchamp${C}-gno{background:#fbf8ee;}`,
   `${C}-gtro{display:block;font-size:${z(22)};line-height:1;}`,
+
+  `${C}-grow${C}-gset{cursor:default;}`,
+  `${C}-grow${C}-gset:active{transform:none;}`,
+  `${C}-grank{display:block;font-family:"${RANK_FONT}",monospace;font-weight:400;font-size:${z(26)};line-height:1;color:#23435f;text-shadow:1px 0 0 #23435f,0 1px 0 #23435f,1px 1px 0 #23435f;}`,
   `${C}-gdim{filter:grayscale(1);opacity:.4;}`,
   `${C}-gbig ${C}-gtro{font-size:${z(84)};}`,
   // Enlarged view
@@ -75,7 +81,7 @@ export function badgeCaseHtml(model, lang, hit, pics, { icon, swipe }) {
     const look = open.earned
       ? `<button type="button" class="x-risu-pkbp-gbig${open.shine ? ' x-risu-pkbp-gshine' : ''} ${hit({ t: 'gymShine' })}" data-shine="${open.shine}" aria-label="${esc(open.name)}">${picSpot(open, pics)}${stars}</button>`
       : `<div class="x-risu-pkbp-gbig x-risu-pkbp-gno">${picSpot(open, pics)}</div>`;
-    // no arrow at the region's either end (user 2026-11-08)
+    // no arrow at the region's either end
     const arrow = (d, to) => {
       const side = d < 0 ? 'x-risu-pkbp-gnavp' : 'x-risu-pkbp-gnavn', label = t(d < 0 ? 'badge.prev' : 'badge.next'), drawn = d < 0 ? icon.prev : icon.next;
       return to ? `<button type="button" class="x-risu-pkbp-gnav ${side} ${hit({ t: 'gymNav', d })}" aria-label="${label}" title="${label}">${drawn}</button>` : '';
@@ -90,6 +96,12 @@ export function badgeCaseHtml(model, lang, hit, pics, { icon, swipe }) {
       + `${stage}${line ? `<div class="x-risu-pkbp-gtap">${line}</div>` : ''}<dl class="x-risu-pkbp-ginfo">${info}</dl></div>`;
   }
   return model.regions.map(region => `<div class="x-risu-pkbp-grp">${esc(region.name)}<span class="x-risu-pkbp-gcnt">${region.count}/${region.total}</span></div>`
-    + region.rows.map(row => `<button type="button" class="x-risu-pkbp-grow${row.champion ? ' x-risu-pkbp-gchamp' : ''}${row.earned ? '' : ' x-risu-pkbp-gno'} ${hit({ t: 'gym', id: row.id })}">`
-      + `<span class="x-risu-pkbp-grn">${esc(row.name)}</span><span class="x-risu-pkbp-gdot"></span>${picSpot(row, pics)}</button>`).join('')).join('');
+    + region.rows.map(row => (row.set ? setRow(row) : `<button type="button" class="x-risu-pkbp-grow${row.champion ? ' x-risu-pkbp-gchamp' : ''}${row.earned ? '' : ' x-risu-pkbp-gno'} ${hit({ t: 'gym', id: row.id })}">`
+      + `<span class="x-risu-pkbp-grn">${esc(row.name)}</span><span class="x-risu-pkbp-gdot"></span>${picSpot(row, pics)}</button>`)).join('')).join('');
+}
+
+function setRow(row) {
+  const spot = row.end ? '<span class="x-risu-pkbp-gtro" aria-hidden="true">🏆</span>' : row.rank ? `<span class="x-risu-pkbp-grank">${esc(row.rank)}</span>` : '';
+  return `<div class="x-risu-pkbp-grow x-risu-pkbp-gset${row.end ? ' x-risu-pkbp-gchamp' : ''}${row.earned ? '' : ' x-risu-pkbp-gno'}"><span class="x-risu-pkbp-grn">${esc(row.name)}</span>`
+    + `<span class="x-risu-pkbp-gdot"></span><span class="x-risu-pkbp-gpic">${spot}</span></div>`;
 }

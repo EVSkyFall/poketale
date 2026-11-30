@@ -128,6 +128,8 @@ function viewPlugin({ pokemonAtlases }) {
 				button_tera: 'images/ui/button_tera.json',
 
 				numbers_red: 'images/ui/numbers_red.json', summary_moves_cursor: 'images/ui/summary_moves_cursor.json',
+				// Max Raid faint balls (view/raid-status.js)
+				pb_tray_ball: 'images/ui/pb_tray_ball.json',
 			};
 			if (pokemonAtlases) for (const id of ['25', '130']) {
 				for (const direction of ['', 'back/']) for (const shiny of ['', 'shiny/']) {
@@ -261,7 +263,7 @@ export const embeddedExpText = {
 			contents: `const TEXT = ${JSON.stringify(Object.fromEntries(LANGS.map(lang => [lang, expTextBase64(lang)])))};\n`
 				+ 'export function expTextBase64(lang) { return TEXT[lang]; }',
 			loader: 'js',
-			watchFiles: LANGS.map(lang => fileURLToPath(new URL(`../director/text-exp-${lang}.json`, import.meta.url))),
+			watchFiles: LANGS.flatMap(lang => [`text-exp-${lang}`, `text-move-gens-${lang}`].map(name => fileURLToPath(new URL(`../director/${name}.json`, import.meta.url)))),
 		}));
 	},
 };

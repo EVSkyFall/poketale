@@ -3,7 +3,7 @@ import { loadLevelUp, EXP_TABLE } from './level-tables.js';
 import { createBattleView } from '../../view/index.js';
 import { createBattleSession, isWild } from './flow.js';
 import { mark, clearBattleMarks } from './marks.js';
-import { END_CSS, END_GUARD_MS, mountEndScreen, flyAway, shake, PLANE } from './end-screen.js';
+import { END_CSS, END_GUARD_MS, mountEndScreen, mountRaidCatch, flyAway, shake, PLANE } from './end-screen.js';
 import { UI_VARS, CARD_FRAME, BAND_CSS, rowButtonsCss, stripX } from './ui-css.js'; // our UI look (same colours and buttons as the settings and panel windows)
 import { PHONE_CSS, isPhone, layoutOf, mountPhoneLayout, choiceCursor } from './phone.js';
 import { pushBack } from './contextmenu.js'; // right click = the window's B
@@ -303,6 +303,19 @@ export function mountBattle({ parent = document.body, fetchBytes, onClose = () =
     if (mode === 'running') { hideConfirm(); onCollapse?.(); }
   };
 
+  async function raidCatchFirst(result) {
+    const catcher = story?.raidCatch;
+    if (!catcher || !result?.raid?.won || result.captured || closed) return result;
+    let balls = [];
+    try { balls = await catcher.balls(); } catch (error) { console.warn('[poke-battle] 레이드 볼 목록', error); }
+    if (closed) return result;
+    root.dataset.mode = 'end';
+    const ball = await new Promise(resolve => {
+      const picker = mountRaidCatch(screenBox, { lang, balls, onPick: id => { picker.remove(); resolve(id); } });
+    });
+    return ball ? catcher.pick(result, ball) : result;
+  }
+
   function showEnd(result) {
     let busy = false, ui = null, shownAt = 0;
     const openEnd = () => {
@@ -354,7 +367,11 @@ export function mountBattle({ parent = document.body, fetchBytes, onClose = () =
       } finally { busy = false; ui?.busy(false); }
     };
 
-    session.waitDismiss().then(pressed => { if (pressed) openEnd(); }, () => {});
+    session.waitDismiss().then(async pressed => {
+      if (!pressed) return;
+      result = await raidCatchFirst(result); // a won raid: the ball first, then the end screen with the catch
+      openEnd();
+    }, () => {});
     stage.focus?.({ preventScroll: true });
   }
   return {

@@ -1,5 +1,5 @@
 // from pokerogue src/ui/handlers/command-ui-handler.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/ui/handlers/fight-ui-handler.ts @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/ui/handlers/target-select-ui-handler.ts @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/ui/handlers/battle-message-ui-handler.ts @ 7d7da4a8 (AGPL-3.0-only)
@@ -14,7 +14,9 @@ import { chooseRun } from '../run-away.js';
 import { playSelect, playError } from './keys.js'; // menu sounds
 import { openMenu } from './menu.js'; // menu frame (keys, closing, tapping empty space)
 import { FIGHT_WINDOWS } from './tap-back.js'; // tapping empty space during move selection
-import { POSITIONS, isPlayerSide } from '../positions.js'; // battler order for target selection
+import { POSITIONS, ALL_POSITIONS, QUAD, isPlayerSide } from '../positions.js'; // battler order for target selection
+
+const QUAD_CYCLE = Object.freeze(['player', 'player2', 'player3', 'player4', 'enemy']);
 import { fixed } from '../game-speed.js'; // target flash and marker bob ignore game speed (fixedInt)
 import { themeColors } from './theme.js'; // legacy theme text colours
 
@@ -49,7 +51,7 @@ export class ActionMenu {
     if (z != null && (!Array.isArray(z) || z.length !== moves.length)) throw new Error('Expected one Z option (or null) per move');
     if (dynamax != null && (!Array.isArray(dynamax.moves) || dynamax.moves.length !== moves.length)) throw new Error('Expected one Max Move option (or null) per move');
     if (max != null && (!Array.isArray(max) || max.length !== moves.length)) throw new Error('Expected one Max Move option (or null) per move');
-    if (!POSITIONS.includes(position) || !isPlayerSide(position)) throw new Error(`Invalid command position: ${position}`);
+    if (!ALL_POSITIONS.includes(position) || !isPlayerSide(position)) throw new Error(`Invalid command position: ${position}`);
 
     if (position !== this.position) {
       this.memos[this.position] = { lastCommand: this.lastCommand, moveMemory: this.moveMemory, targetMemory: this.targetMemory };
@@ -171,6 +173,7 @@ export class ActionMenu {
       return this.draw();
     }
     if (this.spread) return;
+    if (this.scene.double === QUAD) return this.quadTarget(action);
     const index = POSITIONS.indexOf(this.cursor), has = i => this.targets.includes(POSITIONS[i]);
     const inRow = enemyRow => this.targets.find(t => !isPlayerSide(t) === enemyRow);
     let next = this.cursor;
@@ -179,6 +182,20 @@ export class ActionMenu {
     if (action === 'left' && index % 2 && has(index - 1)) next = POSITIONS[index - 1];
     if (action === 'right' && !(index % 2) && has(index + 1)) next = POSITIONS[index + 1];
     if (next === this.cursor) return;
+    playSelect(this.scene);
+    this.cursor = next; this.flashTargets();
+  }
+
+  quadTarget(action) {
+    const order = QUAD_CYCLE.filter(position => this.targets.includes(position));
+    const at = order.indexOf(this.cursor);
+    let next = this.cursor;
+    if (action === 'right' && order.length) next = order[(at + 1) % order.length];
+    if (action === 'left' && order.length) next = order[(at - 1 + order.length) % order.length];
+    if (action === 'up' && this.targets.includes('enemy')) next = 'enemy';
+    if (action === 'down' && !isPlayerSide(this.cursor)) next = (this.targets.includes(this.lastOurs) && this.lastOurs) || order.find(isPlayerSide) || next;
+    if (next === this.cursor) return;
+    if (isPlayerSide(next)) this.lastOurs = next;
     playSelect(this.scene);
     this.cursor = next; this.flashTargets();
   }
@@ -193,7 +210,7 @@ export class ActionMenu {
     const s = this.scene;
     s.messages.bg.setVisible(true);
 
-    this.targetHits = POSITIONS.filter(position => s.pokemon[position]?.container.visible).map(position => {
+    this.targetHits = ALL_POSITIONS.filter(position => s.pokemon[position]?.container.visible).map(position => {
       const { box } = s.pokemon[position].placement;
       const hit = s.add.rectangle(box.left, box.top, box.right - box.left, box.bottom - box.top, 0, 0).setOrigin(0).setInteractive({ useHandCursor: true });
       hit.on('pointerdown', this.tapped(() => this.tapTarget(position)));
@@ -315,6 +332,7 @@ export class ActionMenu {
     } else {
       c.add(addWindow(s,202,-48,118,48));
       this.promptWrap = PROMPT_WRAP; // the gimmick button (mega-tera.js draw) narrows it
+      this.laidOutPromptWrap = null;
       this.promptText = this.text(12,-39,'',96,4,5,{wordWrap:{width:PROMPT_WRAP},maxLines:PROMPT_LINES},'message');
     }
     const labels = fight ? this.moves.map(m=>m.name)
@@ -361,7 +379,15 @@ export class ActionMenu {
         if (this.categoryIcon.visible) this.categoryIcon.setFrame(category);
         const [color, shadow] = ppStyle(this.scene, move);
 
-        this.ppText.setText(move.pp === undefined ? '--/--' : `${pad2(move.pp)}/${pad2(move.maxpp)}`).setColor(color).setShadow(3,3,shadow);
+        const pp = this.ppText, value = move.pp === undefined ? '--/--' : `${pad2(move.pp)}/${pad2(move.maxpp)}`;
+        const recolor = pp.style.color !== color || pp.style.shadowColor !== shadow;
+        if (recolor) {
+          // text() sets the shadow geometry. Change both colors before repainting once.
+          pp.style.color = color;
+          pp.style.shadowColor = shadow;
+        }
+        if (pp.text !== value) pp.setText(value);
+        else if (recolor) pp.updateText();
         this.powerText?.setText(shownValue(move.power)); this.accuracyText?.setText(shownValue(move.accuracy));
       }
       const reason = this.notice || this.blockedReason();
@@ -379,8 +405,11 @@ export class ActionMenu {
   }
 
   setPrompt(str) {
-    const wrap = this.promptWrap, maxLines = PROMPT_LINES;
-    const t = this.promptText.setScale(1 / 6).setWordWrapWidth(wrap).setText(str);
+    const t = this.promptText, wrap = this.promptWrap, maxLines = PROMPT_LINES;
+
+    if (this.laidOutPromptWrap === wrap && t.text === str) return;
+    this.laidOutPromptWrap = wrap;
+    t.setScale(1 / 6).setWordWrapWidth(wrap).setText(str);
     if (t.displayWidth <= wrap / 6 && t.getWrappedText(str).length <= maxLines) return;
     if (String(str).split('\n').length > maxLines) return; // a text written longer than the box is left to the wrap as before
     t.setWordWrapWidth(null);

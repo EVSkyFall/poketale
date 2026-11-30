@@ -1,5 +1,6 @@
 import { applyPpUps, ppUpCount } from './pp.mjs';
 import { injectStatus, restoreSpread } from './showdown-compat.mjs';
+import { STATS } from './mon.mjs';
 
 export function installInitialState(sim, battle, seats, sets) {
 	const baseFormat = battle.format;
@@ -34,6 +35,8 @@ function applyInitialState(sim, side, team, sets) {
 	side.pokemon.forEach((pokemon, i) => {
 		const member = team[i];
 		pokemon.m.uid = member.uid;
+
+		if (side.battle.dex.currentMod === 'champions') pokemon.m.evs = Object.fromEntries(STATS.map(s => [s, member.set?.evs?.[s] ?? 0]));
 
 		restoreSpread(side.battle, pokemon, sets[i]);
 		if (member.partner) pokemon.m.partner = member.partner;

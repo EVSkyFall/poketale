@@ -7,10 +7,11 @@ import { GAME_SPEEDS, DEFAULT_SPEED } from '../../view/game-speed.js'; // speed 
 import { QUALITIES as QUALITY_IDS } from '../../view/quality.js'; // quality ids too
 import { SPRITE_STYLES as SPRITE_STYLE_IDS, DEFAULT_SPRITE_STYLE } from '../../view/sprites/styles.js'; // Pokemon picture styles too
 import { RULE_IDS, DEFAULT_RULE, GENS } from '../../engine/rules.mjs'; // rule ids and their engine formats are owned by the rules
-import { BATTLE_RULES, GEN_OPTIONS, genRuleOn } from '../../story/battle-rule.mjs';
+import { BATTLE_RULES, GEN_OPTIONS } from '../../story/battle-rule.mjs';
+import { PRESETS, PRESET_IDS, presetOf, chatStartOf, LEVEL_IDS, levelIn, GIMMICK_MODE_IDS } from '../../story/chat-rules.mjs';
 import { EXP_RATES, RATES, DEFAULT_EXP_RATE, EXP_RATE_DIGITS, EXP_RATE_MIN, EXP_RATE_MAX, isExpRate, isExpRateSetting } from '../../engine/exp.mjs'; // experience rates are owned by the experience formula
 import { TRADE_EVOLUTIONS as TRADE_EVOLUTION_IDS, DEFAULT_TRADE_EVOLUTION_SETTING } from '../../engine/evolution.mjs'; // trade evolution modes are owned by the evolution rules
-import { FOE_GIMMICK_MODES, DEFAULT_FOE_GIMMICKS } from '../../story/gimmicks.mjs';
+import { FOE_GIMMICK_VALUES, DEFAULT_FOE_GIMMICKS } from '../../story/gimmicks.mjs';
 import { numberPadCss, openNumberPad } from './number-pad.js';
 import { pushBack } from './contextmenu.js'; // right click = Escape
 import { controlsCss, switchControl, stepperControl, segmentControl, stepBarControl, genSegmentControl, genSegmentCss } from './controls.js'; // switches, steppers, segments, bars (the import screen uses the same)
@@ -23,7 +24,7 @@ import { sayer, perLang } from '../../story/screen-text.mjs';
 import { SHEET_FONT } from '../../story/style.mjs';
 import { TAB_COLOR, ICON as PANEL_ICON, SIZE as PANEL_SIZE, panelLift } from '../../story/panel-html.mjs'; // the panel height's range is owned by the panel
 import { SCREEN_PLACES, DEFAULT_SCREEN_PLACE, PANEL_OPENS, DEFAULT_PANEL_OPEN, panelOpenOf } from '../../story/panel.mjs';
-import { ITEM_EFFECTS_READY } from '../../story/item-effects.mjs';
+import { GAME_WORLDS, DEFAULT_GAME_WORLD } from '../../story/game-world.mjs';
 import { CRY_PACK_SOURCE } from './voice-pack-store.js'; // the page the cry pack row's "Copy link" copies
 import { copyText } from './copy-text.js';
 import { IMPORT_AI_RECENT, IMPORT_AI_RECENT_MIN, IMPORT_AI_RECENT_MAX, importAiRecent } from '../../story/import-ai.mjs'; // how many messages the helper model reads is owned by the import
@@ -47,7 +48,9 @@ export const DEFAULT_SETTINGS = Object.freeze({ iron: false, sound: false, sendF
   gameShop: GEN_OPTIONS.gameShop.none, expRate: DEFAULT_EXP_RATE, friendshipRate: DEFAULT_EXP_RATE, hatchRate: DEFAULT_EXP_RATE, tradeEvolution: DEFAULT_TRADE_EVOLUTION_SETTING, speed: DEFAULT_SPEED, typeHints: false, effectItems: false, foeGimmicks: DEFAULT_FOE_GIMMICKS, moveAnims: true, spriteStyle: DEFAULT_SPRITE_STYLE, quality: 'high', panelPicture: DEFAULT_PICTURE_ROUTE, outsideScreens: DEFAULT_SCREEN_PLACE, panelShift: PANEL_SIZE.shift.default, panelOpen: DEFAULT_PANEL_OPEN, panelStay: false, panelDrag: false, aboveOthers: true, importRecent: IMPORT_AI_RECENT,
   volume: 0, volumeBgm: VOLUME_MAX, volumeSfx: VOLUME_MAX, volumeCry: VOLUME_MAX, volumeUi: VOLUME_MAX,
   silhouette: true, looks: Object.freeze({}), oldLook: null, debug: false,
-  bots: Object.freeze([]), botsOff: Object.freeze([]) });
+  bots: Object.freeze([]), botsOff: Object.freeze([]),
+
+  chatStart: Object.freeze(chatStartOf({})) });
 
 export const DEFAULT_LOOK = Object.freeze({ gender: 'm', myBack: 'silhouette', myPicture: 'silhouette' });
 
@@ -60,14 +63,22 @@ const GENDER_IDS = ['m', 'f'];
 export const SEND_FORMATS = labelled(SEND_FORMAT_IDS, 'settings.sendFormat');
 export const THEMES = labelled(THEME_IDS, 'settings.theme');
 export const DIFFICULTIES = labelled(DIFFICULTY_IDS, 'settings.difficulty');
-export const RULES = labelled(RULE_IDS, 'settings.rule');
 
-const BATTLE_RULE_CHOICES = perLang((t, lang) => Object.freeze([...RULES(lang), Object.freeze(['auto', t('settings.battleRule.auto')])]));
-const ERA_GIMMICKS = labelled(GEN_OPTIONS.eraGimmicks.ids, 'settings.eraGimmicks');
+export const LEVELS = labelled(LEVEL_IDS, 'settings.level');
+
+export const levelShown = values => {
+  const levels = values?.levels ?? LEVEL_IDS;
+  return levels.includes(values?.level) ? values.level : levelIn(values?.level, !levels.includes('base'));
+};
+
+const BATTLE_RULE_CHOICES = perLang(t => Object.freeze([Object.freeze(['champions', t('settings.rule.champions')]), Object.freeze(['auto', t('settings.battleRule.auto')])]));
 export const EXP_SHARES = labelled(GEN_OPTIONS.expShare.ids, 'settings.expShare');
 const LEARN_MOVES = labelled(GEN_OPTIONS.learnMoves.ids, 'settings.learnMoves');
 export const TRADE_EVOLUTIONS = labelled(TRADE_EVOLUTION_IDS, 'settings.tradeEvolution');
-export const FOE_GIMMICKS = labelled(FOE_GIMMICK_MODES, 'settings.foeGimmicks');
+
+export const GIMMICK_CHOICES = labelled(GIMMICK_MODE_IDS, 'settings.gimmicks');
+
+export const PRESET_CHOICES = labelled(PRESET_IDS, 'settings.preset');
 const rateChoices = rates => perLang(t => Object.freeze(rates.map(rate => Object.freeze([rate, t('settings.expRate', { rate })]))));
 
 export const EXP_RATE_CHOICES = rateChoices(EXP_RATES);
@@ -85,6 +96,8 @@ export const PANEL_PICTURES = labelled(PICTURE_ROUTES, 'settings.panelPicture');
 export const OUTSIDE_SCREENS = labelled(SCREEN_PLACES, 'settings.outsideScreens');
 
 export const PANEL_OPEN_CHOICES = labelled(PANEL_OPENS, 'settings.panelOpen');
+
+const GAME_WORLD_CHOICES = labelled(GAME_WORLDS, 'settings.gameWorld');
 
 const toStep = (value, step) => Math.sign(value) * Math.round(Math.abs(value) / step) * step || 0;
 
@@ -132,7 +145,7 @@ export const AUX_RECENTS = perLang(t => Object.freeze(AUX_RECENT_COUNTS.map(coun
 const IMPORT_RECENT_COUNTS = [8, 16, 24, 32];
 export const IMPORT_RECENTS = perLang(t => Object.freeze(IMPORT_RECENT_COUNTS.map(count => Object.freeze([count, t('settings.importRecent', { count })]))));
 
-export const SETTING_GROUPS = perLang(t => Object.freeze({ aux: t('settings.group.aux'), chat: t('settings.group.chat') }));
+export const SETTING_GROUPS = perLang(t => Object.freeze({ aux: t('settings.group.aux'), chat: t('settings.group.chat'), ease: t('settings.group.ease') }));
 const GROUP_LINES = new Set(['chat']);
 export const IMPORT_RECENT_TYPED = perLang(t => Object.freeze({
   unset: t('settings.expRateTyped'), label: count => t('settings.importRecent', { count }),
@@ -157,16 +170,35 @@ export const SETTING_TABS = perLang((t, lang) => {
   const level = { control: 'bar', bar: VOLUME_BAR };
   const underMaster = { needs: volumeOn };
 
-  const underRule = key => ({ needs: values => genRuleOn(values.battleRule), grey: GEN_OPTIONS[key].grey });
-  return Object.freeze([
-    { id: 'battle', rows: [row('battleRule', BATTLE_RULE_CHOICES(lang), { control: 'gen' }),
-      row('eraGimmicks', ERA_GIMMICKS(lang), underRule('eraGimmicks')), row('expShare', EXP_SHARES(lang), underRule('expShare')),
-      row('learnMoves', LEARN_MOVES(lang), underRule('learnMoves')), row('gameShop', onOff, underRule('gameShop')),
-      row('expRate', EXP_RATE_CHOICES(lang), { ...ordered, typed: EXP_RATE_TYPED(lang) }),
-      row('friendshipRate', RATE_CHOICES(lang), { ...ordered, typed: EXP_RATE_TYPED(lang) }), row('hatchRate', RATE_CHOICES(lang), { ...ordered, typed: EXP_RATE_TYPED(lang) }),
-      row('tradeEvolution', TRADE_EVOLUTIONS(lang)), row('iron', onOff), row('difficulty', DIFFICULTIES(lang), ordered), row('foeGimmicks', FOE_GIMMICKS(lang)), row('speed', SPEEDS(lang), ordered), row('typeHints', onOff),
+  const ownRow = { chat: true };
+  const detail = { chat: true, under: 'details', help: '' };
+  const ease = { chat: true, group: 'ease' };
+  const valueHelp = key => values => t(`settings.help.${key}.${values[key]}`);
 
-      ...(ITEM_EFFECTS_READY ? [row('effectItems', onOff)] : [])] },
+  const gimmickHelp = key => values => t(`settings.help.${key}.${values[key]}`);
+  return Object.freeze([
+    { id: 'battle', rows: [row('preset', PRESET_CHOICES(lang), { ...ownRow, control: 'preset', help: '' }),
+      row('battleRule', BATTLE_RULE_CHOICES(lang), { ...ownRow, control: 'gen', help: '',
+        helpOf: values => (Number.isInteger(values.battleRule) ? t('settings.help.battleRule.gen', { gen: values.battleRule }) : t(`settings.help.battleRule.${values.battleRule}`)) }),
+
+      row('difficulty', DIFFICULTIES(lang), { ...ownRow, ...ordered,
+        helpOf: values => [t('settings.help.difficulty'), ...(values.strength === true && values.difficulty !== 'normal' ? [t(`settings.help.difficulty.${values.difficulty}`)] : [])].join('\n') }),
+      row('level', LEVELS(lang), { ...ownRow, help: '', choicesOf: values => values.levels ?? LEVEL_IDS, get: levelShown, helpOf: values => t(`settings.help.level.${levelShown(values)}`) }),
+      row('details', null, { ...ownRow, control: 'fold' }),
+      row('myGimmicks', GIMMICK_CHOICES(lang), { ...detail, helpOf: gimmickHelp('myGimmicks') }),
+      row('foeGimmicks', GIMMICK_CHOICES(lang), { ...detail, helpOf: gimmickHelp('foeGimmicks') }),
+
+      row('eraGimmicks', onOff, { ...detail, get: values => values.eraGimmicks === 'disable', set: on => ({ eraGimmicks: on ? 'disable' : 'enable' }),
+        helpOf: values => t(`settings.help.eraGimmicks.${values.eraGimmicks === 'disable' ? 'on' : 'off'}`) }),
+      row('expShare', EXP_SHARES(lang), { ...detail, helpOf: valueHelp('expShare') }),
+      row('learnMoves', LEARN_MOVES(lang), { ...detail, helpOf: valueHelp('learnMoves') }),
+      row('gameShop', onOff, { ...detail, helpOf: values => t(`settings.help.gameShop.${values.gameShop ? 'on' : 'off'}`) }),
+      row('tradeEvolution', TRADE_EVOLUTIONS(lang), { ...detail, helpOf: valueHelp('tradeEvolution') }),
+      row('expRate', EXP_RATE_CHOICES(lang), { ...ease, ...ordered, typed: EXP_RATE_TYPED(lang) }),
+      row('friendshipRate', RATE_CHOICES(lang), { ...ease, ...ordered, typed: EXP_RATE_TYPED(lang) }), row('hatchRate', RATE_CHOICES(lang), { ...ease, ...ordered, typed: EXP_RATE_TYPED(lang) }),
+      row('iron', onOff, ease),
+      row('effectItems', onOff, ease),
+      row('speed', SPEEDS(lang), ordered), row('typeHints', onOff)] },
     { id: 'screen', rows: [
       ...(LANG_OPEN ? [row('lang', LANGS, { help: LANG_HELP })] : []),
       row('moveAnims', onOff),
@@ -181,8 +213,8 @@ export const SETTING_TABS = perLang((t, lang) => {
     { id: 'story', rows: [row('sendFormat', SEND_FORMATS(lang), { help: SEND_FORMAT_NOTES(lang) }), row('autoSend', onOff, { permission: 'sendChat' }),
       row('commands', onOff), row('oocTrial', onOff), row('debug', onOff),
       row('aux', onOff, { ...underCommands, ...helper }), row('auxRecent', AUX_RECENTS(lang), { ...underCommands, ...ordered, ...helper })] },
-    { id: 'bot', rows: [row('bot', onOff, { help: undefined }), row('bots'), row('battlesOff', onOff, thisChat), row('import', null, thisChat),
-      row('importRecent', IMPORT_RECENTS(lang), { ...ordered, ...thisChat, typed: IMPORT_RECENT_TYPED(lang), help: '' })] },
+    { id: 'bot', rows: [row('bot', onOff, { help: undefined }), row('bots'), row('battlesOff', onOff, thisChat), row('gameWorld', GAME_WORLD_CHOICES(lang), thisChat), row('import', null, thisChat),
+      row('importRecent', IMPORT_RECENTS(lang), { ...ordered, ...thisChat, typed: IMPORT_RECENT_TYPED(lang), help: '' }), row('slots', null, thisChat)] },
   ].map(tab => Object.freeze({ ...tab, label: t(`settings.tab.${tab.id}`) })));
 });
 
@@ -235,8 +267,8 @@ export function normalizeSettings(raw) {
     tradeEvolution: pick(s.tradeEvolution, TRADE_EVOLUTION_IDS, DEFAULT_SETTINGS.tradeEvolution),
     speed: pick(s.speed, GAME_SPEEDS, DEFAULT_SETTINGS.speed),
     typeHints: s.typeHints === true, // default off
-    effectItems: ITEM_EFFECTS_READY && s.effectItems === true,
-    foeGimmicks: pick(s.foeGimmicks, FOE_GIMMICK_MODES, DEFAULT_SETTINGS.foeGimmicks), // settings saved before it existed read as the default (by region)
+    effectItems: s.effectItems === true,
+    foeGimmicks: pick(s.foeGimmicks, FOE_GIMMICK_VALUES, DEFAULT_SETTINGS.foeGimmicks),
     moveAnims: s.moveAnims !== false, // default on
     spriteStyle: pick(s.spriteStyle, SPRITE_STYLE_IDS, DEFAULT_SETTINGS.spriteStyle), // settings saved before it existed (or with another value) read as 3d
     quality: pick(s.quality, QUALITY_IDS, DEFAULT_SETTINGS.quality),
@@ -256,6 +288,7 @@ export function normalizeSettings(raw) {
     oldLook: isRecord(s.oldLook) ? normalizeLook(s.oldLook) : null,
     bots: nameList(s.bots),
     botsOff: nameList(s.botsOff),
+    chatStart: chatStartOf(s),
   };
 }
 
@@ -375,9 +408,9 @@ export function importSummary({ time, count, names = [] }, lang) {
   return `${when} · ${what}`;
 }
 
-export function mountSettings({ parent = document.body, settings, bot = null, persona = null, notice = '', picture = null, imports = null, battlesOff = null, battleRule = null,
-  voicePacks = [], inUse = {}, lang, onChange = () => {}, onPicture = async () => {}, onPermission = async () => false, onImport = async () => {}, onCancelImport = async () => imports,
-  onBattlesOff = async () => battlesOff, onBattleRule = async () => battleRule, onVoicePackAdd = async () => ({ packs: voicePacks, results: [] }), onVoicePackRemove = async () => ({ packs: voicePacks, removed: true }),
+export function mountSettings({ parent = document.body, settings, bot = null, persona = null, notice = '', picture = null, imports = null, battlesOff = null, gameWorld = null, chatRules = null,
+  voicePacks = [], inUse = {}, lang, onChange = () => {}, onPicture = async () => {}, onPermission = async () => false, onImport = async () => {}, onCancelImport = async () => imports, onSlots = async () => {},
+  onBattlesOff = async () => battlesOff, onGameWorld = async () => gameWorld, onChatRules = async () => chatRules, onVoicePackAdd = async () => ({ packs: voicePacks, results: [] }), onVoicePackRemove = async () => ({ packs: voicePacks, removed: true }),
   copy = copyText, onClose = () => {} }) {
   const t = sayer(lang);
   let current = normalizeSettings(settings);
@@ -427,6 +460,20 @@ export function mountSettings({ parent = document.body, settings, bot = null, pe
     .pkb-settings .row.sub::before { content:""; position:absolute; left:10px; top:0; bottom:8px; width:2.5px; border-radius:2px; background:#9fbbd0; }
     .pkb-settings .row.sub.joined::before { bottom:-1.5px; } /* through the (clear) dashes into the next row's line */
     .pkb-settings .row.sub.off::before { background:#d3dfe8; }
+    .pkb-settings .row.sub[hidden] { display:none; }
+    /* The preset bar (0.1.1): its name on top, three equal cells over the whole tab, pinned to the tab's top while the rows under it scroll (the list's
+       8px / 10px padding taken in so the band spans it); 커스텀 lights by itself and cannot be picked (no hover, softer words while it is not lit) */
+    .pkb-settings .row.preset { position:sticky; top:-8px; z-index:2; grid-template-columns:18px 1fr; gap:8px 6px; margin:-8px -10px 0; padding:14px 12px 12px;
+      background:#f3f8fc; border-bottom:2px solid #9fbbd0; }
+    .pkb-settings .row > .seg.bar { grid-column:1 / -1; justify-self:stretch; display:flex; padding:3px; gap:3px; border-radius:10px; }
+    .pkb-settings .seg.bar button { flex:1 1 0; min-width:0; min-height:38px; padding:0 4px; font-size:15px; letter-spacing:.02em; }
+    .pkb-settings .seg.bar .custom { cursor:default; }
+    .pkb-settings .seg.bar .custom[aria-checked="false"] { color:#8ea3b4; }
+    .pkb-settings .seg.bar .custom[aria-checked="false"]:hover { background:transparent; }
+    /* 세부 규칙's fold button: its word and a small triangle */
+    .pkb-settings .btn.fold { display:flex; align-items:center; gap:6px; justify-self:end; }
+    .pkb-settings .btn.fold i { width:0; height:0; border:4px solid transparent; border-top:5px solid currentColor; border-bottom:0; margin-top:1px; }
+    .pkb-settings .btn.fold[aria-expanded="true"] i { transform:rotate(180deg); margin-top:-1px; }
     /* Buttons (picture field, adding a bot name) */
     .pkb-settings .btn { flex:none; padding:5px 9px 4px; border:2px solid var(--navy); border-radius:7px; background:#fff; color:#23435f; font-size:12px;
       box-shadow:0 2px 0 var(--navy-dark); cursor:pointer; }
@@ -582,7 +629,7 @@ export function mountSettings({ parent = document.body, settings, bot = null, pe
   };
   const commit = next => { current = next; Promise.resolve(onChange(current)).catch(console.error); drawUnder(); };
 
-  const values = () => ({ ...current, battleRule: chatRule?.value ?? current.battleRule ?? current.rule });
+  const values = () => current;
 
   const under = [];
   function drawUnder() {
@@ -650,7 +697,9 @@ export function mountSettings({ parent = document.body, settings, bot = null, pe
     Promise.resolve(onChange(current)).catch(console.error);
     drawBots();
     drawImports();
+    drawSlots();
     drawBattles();
+    drawGame();
   };
   const chip = (name, off) => {
     const c = document.createElement('span'); c.className = `chip${off ? ' off' : ''}`;
@@ -740,47 +789,116 @@ export function mountSettings({ parent = document.body, settings, bot = null, pe
     drawHistory(histOpen ? list : []);
   }
 
+  let slotsBusy = false, slotsRow = null;
+  const slotsFail = document.createElement('p'); slotsFail.className = 'import-fail'; slotsFail.setAttribute('role', 'alert'); slotsFail.hidden = true;
+  const openSlots = mode => async () => {
+    slotsBusy = true; slotsFail.hidden = true; drawSlots();
+    try { await onSlots(mode); } catch (error) {
+      console.warn('[poke-battle] 저장 슬롯 창을 열지 못함', error);
+      slotsFail.textContent = failureText(WHAT.screen, error, lang); slotsFail.hidden = false;
+    } finally { slotsBusy = false; drawSlots(); }
+  };
+  const slotSave = button(t('settings.slotSave'), openSlots('save')), slotLoad = button(t('settings.slotLoad'), openSlots('load'));
+  slotSave.classList.add('slot-save'); slotLoad.classList.add('slot-load');
+  const slotButtons = document.createElement('span'); slotButtons.className = 'voice-btns'; slotButtons.append(slotSave, slotLoad);
+  function drawSlots() {
+    slotSave.disabled = slotLoad.disabled = slotsBusy || !enabledNow();
+    slotsRow?.classList.toggle('off', !enabledNow());
+  }
+
   const importHelp = row => () => (bot && enabledNow() && isUnreadable(pastImports?.status) ? `${row.help}\n${unreadableLine(lang)}` : row.help);
   let importRow = null;
 
-  let chatBattles = battlesOff, battlesBusy = false, battlesChoices = null, battlesRow = null;
-  const battlesFail = document.createElement('p'); battlesFail.className = 'import-fail'; battlesFail.setAttribute('role', 'alert'); battlesFail.hidden = true;
-  const battlesUsable = () => !!chatBattles && enabledNow() && !isUnreadable(chatBattles.status);
-  const switchBattles = async on => {
-    battlesBusy = true; battlesFail.hidden = true; drawBattles();
-    try { chatBattles = await onBattlesOff(!on); } catch (error) {
-      console.warn('[poke-battle] 배틀 사용을 바꾸지 못함', error);
-      battlesFail.textContent = failureText(WHAT.botSetting, error, lang); battlesFail.hidden = false;
-    } finally { battlesBusy = false; drawBattles(); }
-  };
-  function drawBattles() {
-    if (!battlesChoices) return;
-    battlesChoices.set(chatBattles?.off !== true);
-    battlesChoices.disable(battlesBusy || !battlesUsable());
-    battlesRow.classList.toggle('off', !battlesUsable());
+  function chatSwitch({ record, shown, onSwitch, warn }) {
+    let now = record, busy = false, control = null, row = null;
+    const fail = document.createElement('p'); fail.className = 'import-fail'; fail.setAttribute('role', 'alert'); fail.hidden = true;
+    const usable = () => !!now && enabledNow() && !isUnreadable(now.status);
+    function draw() {
+      if (!control) return;
+      control.set(shown(now));
+      control.disable(busy || !usable());
+      row.classList.toggle('off', !usable());
+    }
+    const pick = async value => {
+      busy = true; fail.hidden = true; draw();
+      try { now = await onSwitch(value); } catch (error) {
+        console.warn(warn, error);
+        fail.textContent = failureText(WHAT.botSetting, error, lang); fail.hidden = false;
+      } finally { busy = false; draw(); }
+    };
+    const help = r => () => (bot && isUnreadable(now?.status) ? `${r.help}\n${unreadableLine(lang)}` : r.help);
+    const mount = (page, r) => {
+      control = choices(r.control, r.options, shown(now), r.label, pick);
+      row = line(page, r.label, help(r), control.el);
+      row.append(fail);
+    };
+    return { draw, mount };
   }
-  const battlesHelp = row => () => (bot && isUnreadable(chatBattles?.status) ? `${row.help}\n${unreadableLine(lang)}` : row.help);
+  const battlesSwitch = chatSwitch({ record: battlesOff, shown: record => record?.off !== true, onSwitch: on => onBattlesOff(!on), warn: '[poke-battle] 배틀 사용을 바꾸지 못함' });
 
-  let chatRule = battleRule, ruleBusy = false, ruleChoices = null, ruleRow = null;
-  const ruleFail = document.createElement('p'); ruleFail.className = 'import-fail'; ruleFail.setAttribute('role', 'alert'); ruleFail.hidden = true;
-  const ruleUsable = () => !!chatRule && !isUnreadable(chatRule.status);
-  const pickRule = async value => {
-    ruleBusy = true; ruleFail.hidden = true; drawRule();
+  const gameSwitch = chatSwitch({ record: gameWorld, shown: record => record?.value ?? DEFAULT_GAME_WORLD, onSwitch: onGameWorld,
+    warn: '[poke-battle] 포켓몬이 있는 곳을 바꾸지 못함' });
+  const drawBattles = battlesSwitch.draw, drawGame = gameSwitch.draw;
+
+  let chatNow = chatRules, chatBusy = false, detailsOpen = false;
+  const chatFail = document.createElement('p'); chatFail.className = 'import-fail'; chatFail.setAttribute('role', 'alert'); chatFail.hidden = true;
+  const chatUsable = () => !!chatNow?.values && !isUnreadable(chatNow.status);
+
+  const chatKind = () => ({ levels: chatNow?.levels ?? LEVEL_IDS, strength: chatNow?.strength ?? true });
+  const chatValues = () => ({ ...(chatUsable() ? { battleRule: chatNow.battleRule, ...chatNow.values } : { ...current.chatStart }), ...chatKind() });
+  const chatDraws = [], detailRows = [];
+  let detailsRow = null;
+  const pickChat = async (patch, r) => {
+    chatBusy = true; chatFail.hidden = true; r.append(chatFail); drawChat();
     try {
-      chatRule = await onBattleRule(value) ?? chatRule;
-      commit(normalizeSettings({ ...current, battleRule: value }));
+      chatNow = await onChatRules(patch) ?? chatNow;
+      commit(normalizeSettings({ ...current, chatStart: { ...current.chatStart, ...patch } }));
     } catch (error) {
-      console.warn('[poke-battle] 배틀 규칙을 바꾸지 못함', error);
-      ruleFail.textContent = failureText(WHAT.botSetting, error, lang); ruleFail.hidden = false;
-    } finally { ruleBusy = false; drawRule(); drawUnder(); }
+      console.warn('[poke-battle] 이 채팅의 규칙을 바꾸지 못함', error);
+      chatFail.textContent = failureText(WHAT.botSetting, error, lang); chatFail.hidden = false;
+    } finally { chatBusy = false; drawChat(); drawHelp(); }
   };
-  function drawRule() {
-    if (!ruleChoices) return;
-    ruleChoices.set(values().battleRule);
-    ruleChoices.disable(ruleBusy || !ruleUsable());
-    ruleRow.classList.toggle('off', !ruleUsable());
+  function drawChat() {
+    for (const draw of chatDraws) draw();
+
+    for (const r of [detailsRow, ...detailRows.slice(0, -1)]) r?.classList.toggle('joined', detailsOpen);
   }
-  const ruleHelp = row => () => (bot && isUnreadable(chatRule?.status) ? `${row.help}\n${unreadableLine(lang)}` : row.help);
+  const chatHelp = row => () => {
+    const help = row.helpOf ? row.helpOf(chatValues()) : row.help;
+    return bot && isUnreadable(chatNow?.status) ? [help, unreadableLine(lang)].filter(Boolean).join('\n') : help;
+  };
+
+  function chatControl(row, rowOf) {
+    const label = row.label;
+    if (row.control === 'preset') {
+      const seg = segmentControl({ list: row.options, value: presetOf(chatValues()), label, change: id => {
+        if (id === 'custom') drawChat();
+        else pickChat({ ...PRESETS[id] }, rowOf());
+      } });
+      seg.el.classList.add('bar');
+      const custom = [...seg.el.children].find(b => b.dataset.id === 'custom');
+      custom.classList.add('custom'); custom.setAttribute('aria-disabled', 'true');
+      return { el: seg.el, set: () => seg.set(presetOf(chatValues())), disable: seg.disable };
+    }
+    if (row.control === 'gen') {
+
+      const gen = genSegmentControl({ list: row.options, gens: GENS, value: chatValues().battleRule, start: GENS.at(-1), label, change: value => pickChat({ battleRule: value }, rowOf()),
+        words: { up: t('settings.battleRule.up'), down: t('settings.battleRule.down'), gen: n => t('settings.battleRule.gen', { gen: n }) } });
+      return { el: gen.el, set: () => gen.set(chatValues().battleRule), disable: gen.disable };
+    }
+    if (row.control === 'fold') {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn fold';
+      const word = document.createElement('span'); b.append(word, document.createElement('i'));
+      b.onclick = () => { detailsOpen = !detailsOpen; drawChat(); };
+      return { el: b, set: () => { word.textContent = t(detailsOpen ? 'settings.details.close' : 'settings.details.open'); b.setAttribute('aria-expanded', String(detailsOpen)); },
+        disable: off => { b.disabled = off; } };
+    }
+
+    const shown = row.choicesOf ? new Set(row.choicesOf(chatValues())) : null;
+    const list = shown ? row.options.filter(([id]) => shown.has(id)) : row.options;
+    const c = choices(row.control, list, rowValue(row, chatValues()), label, id => pickChat(rowPatch(row, id), rowOf()), { typed: row.typed });
+    return { el: c.el, set: () => c.set(rowValue(row, chatValues())), disable: c.disable, ...(list.length ? {} : { hidden: true }) };
+  }
 
   let packs = voicePacks ?? [], voiceBusy = false;
   const voiceInput = Object.assign(document.createElement('input'), { type: 'file', accept: '.zip,application/zip,application/x-zip-compressed', multiple: true, hidden: true });
@@ -875,20 +993,29 @@ export function mountSettings({ parent = document.body, settings, bot = null, pe
         page.append(heading);
       }
       groupNow = row.group ?? null;
-      if (row.key === 'bot') {
+      if (row.chat) {
+        let r = null;
+        const control = chatControl(row, () => r);
+        r = line(page, row.label, chatHelp(row), control.el);
+        if (control.hidden) r.hidden = true;
+        if (row.control === 'preset') r.classList.add('preset');
+        if (row.control === 'fold') detailsRow = r;
+        if (row.under) { r.classList.add('sub'); detailRows.push(r); }
+        chatDraws.push(() => {
+          control.set();
+          control.disable((row.control !== 'fold' && chatBusy) || !chatUsable());
+          r.classList.toggle('off', !chatUsable());
+          if (row.under) r.hidden = !detailsOpen;
+        });
+      } else if (row.key === 'bot') {
         botChoices = choices(row.control, row.options, enabledNow(), row.label, on => changeBots(setBotEnabled(current, bot.name, on)), { disabled: !bot?.name });
         line(page, row.label, botHelp(botSub), botChoices.el).classList.toggle('off', !bot?.name);
       } else if (row.key === 'bots') {
         line(page, row.label, botHelp(row.help)).append(form, names);
       } else if (row.key === 'battlesOff') {
-        battlesChoices = choices(row.control, row.options, chatBattles?.off !== true, row.label, switchBattles);
-        battlesRow = line(page, row.label, battlesHelp(row), battlesChoices.el);
-        battlesRow.append(battlesFail);
-      } else if (row.key === 'battleRule') {
-        ruleChoices = genSegmentControl({ list: row.options, gens: GENS, value: values().battleRule, label: row.label, change: pickRule,
-          words: { up: t('settings.battleRule.up'), down: t('settings.battleRule.down'), gen: gen => t('settings.battleRule.gen', { gen }) } });
-        ruleRow = line(page, row.label, ruleHelp(row), ruleChoices.el);
-        ruleRow.append(ruleFail);
+        battlesSwitch.mount(page, row);
+      } else if (row.key === 'gameWorld') {
+        gameSwitch.mount(page, row);
       } else if (row.key === 'voicePack') {
         const r = line(page, row.label, () => row.help, voiceButtons);
         r.classList.add('voice');
@@ -896,6 +1023,9 @@ export function mountSettings({ parent = document.body, settings, bot = null, pe
       } else if (row.key === 'import') {
         importRow = line(page, row.label, importHelp(row), importButton);
         importRow.append(hist, importFail);
+      } else if (row.key === 'slots') {
+        slotsRow = line(page, row.label, () => row.help, slotButtons);
+        slotsRow.append(slotsFail);
       } else if (row.key === 'persona') {
         line(page, t('settings.personaOf', { label: row.label, name: persona ?? t('settings.unknown') }), () => row.help).classList.toggle('off', !persona);
       } else if (row.look) {
@@ -933,8 +1063,10 @@ export function mountSettings({ parent = document.body, settings, bot = null, pe
   drawVoice();
   drawBots();
   drawImports();
+  drawSlots();
   drawBattles();
-  drawRule();
+  drawGame();
+  drawChat();
   drawUnder();
   showTab(SETTING_TABS(lang)[0].id);
 

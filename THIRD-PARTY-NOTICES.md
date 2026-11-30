@@ -90,7 +90,7 @@ These are embedded as generated modules (`embedded:anims`, `embedded:view`,
 | Move animation data (928 files, re-encoded by `view/anims/codec.js` and gzip-compressed) | assets `battle-anims/*.json` | see below |
 | Texture atlas frame data (UI, status/type labels, party icons, trainers, animated arenas) and tables derived from it (`data/pokerogue-boxes.json`, `data/pokerogue-sprite-map.json`, `view/sprites/pokerogue-still.json`, `data/bag-icons.json`) | assets `images/**/*.json` | AGPL-3.0-only, Copyright 2024-2026 Pagefault Games ("JSONs created via our own tooling"). 7 trainer atlases (`player_{m,f}_2`, `player_{m,f}_alternate`, `halloween_rival_{m,f}`, `jacinthe_holo`) carry no annotation upstream. |
 | Music loop points and track lists (`data/bgm.json`), cry table (`data/pokerogue-cries.json`) | assets `biome-bgm-loop-points.json`, PokeRogue `src/` | AGPL-3.0-only |
-| Korean battle text, names, natures, ability/move descriptions, biome and trainer names (`director/text-*.json`, `data/names/*.json`, `data/story-names.json`, `data/named-trainers.json`) | locales `ko/*.json`, `en/*.json` | AGPL-3.0-only (locales `LICENSE`) |
+| Korean battle text, names, natures, ability/move descriptions, biome and trainer names (`director/text-*.json`, `data/names/*.json`, `data/story-names.json`, `data/named-trainers.json`); `director/text-move-gens-*.json` and `director/text-ability-gens-*.json` hold the move and ability descriptions edited for other generations' battles, including generation 9 and Champions battles where the locale text does not fit them, after Pokémon Showdown's per-generation notes (`data/text/moves.ts`, `data/text/abilities.ts`, MIT, section 1.1) | locales `ko/*.json`, `en/*.json` | AGPL-3.0-only (locales `LICENSE`) |
 | Enemy AI move scores (`ai/pokerogue-moves.json`), growth rates, bag/item data | PokeRogue `src/` | AGPL-3.0-only |
 
 Move animation data, by upstream `battle-anims/REUSE.toml`:
@@ -129,7 +129,9 @@ Move animation data, by upstream `battle-anims/REUSE.toml`:
   fishing encounter tables (`encounters.csv` rows of the rod
   and fishing-spot methods, their slots, conditions, locations and English location names —
   stored, trimmed, in `data/sources/fishing/`), as converted into `data/fishing.json` by
-  `tools/build-fishing.mjs`; item prices and the first generation each shop item appears in
+  `tools/build-fishing.mjs`; the wild zone's land encounter tables (`encounters.csv` rows of the land
+  methods of one game set per region, with their conditions — stored, trimmed, in `data/sources/zone/`),
+  as converted into `data/zone.json` by `tools/build-zone.mjs`; item prices and the first generation each shop item appears in
   (`items.csv`, `item_game_indices.csv`), in `data/shop.json`.
 
 ### 1.7.1 PKHeX location names — game text, names only
@@ -139,9 +141,19 @@ Move animation data, by upstream `battle-anims/REUSE.toml`:
   games), stored in `data/sources/fishing/pkhex/`.
 - License: the PKHeX repository is GPL-3.0 (https://github.com/kwsch/PKHeX/blob/master/LICENSE).
   Only these text files are used — the games' own place names (official English and Korean
-  spellings, the same line in both files) — to give the fishing places their Korean names in
-  `data/fishing.json`. No PKHeX code is used. Pokémon place names are trademarks of Nintendo /
+  spellings, the same line in both files) — to give the fishing and wild zone places their Korean names in
+  `data/fishing.json` and `data/zone.json`. No PKHeX code is used. Pokémon place names are trademarks of Nintendo /
   Creatures Inc. / GAME FREAK inc.
+- Also used, **in the plugin file** since 0.1.1: PKHeX's wild encounter
+  tables at the same revision (`PKHeX.Core/Resources/legality/wild/` — Omega Ruby / Alpha Sapphire,
+  Brilliant Diamond / Shining Pearl, Scarlet / Violet and Legends: Z-A; tables taken from the games), decoded by
+  this project's own `tools/build-encounters.mjs` (no PKHeX code) into `data/sources/encounters-*/slots.csv`
+  and `data/encounters.json`, with more of the same location text (Let's Go, BDSP, Z-A) in
+  `data/sources/encounters-*/`. GPL-3.0 material may be combined with this project's AGPL-3.0-only
+  (section 13 of each license). The Let's Go rows of that table come from PokéAPI (section 1.7, `encounters.csv`
+  at the same revision, stored trimmed in `data/sources/encounters-lgpe/`).
+  `tools/build-zone.mjs` reads `data/encounters.json` into the wild zone tables of `data/zone.json`, which the
+  plugin includes (the wild zone card of those games).
 
 ### 1.8 Fonts (embedded as base64)
 
@@ -252,6 +264,9 @@ into `dist/poke-battle.js`, and this project does not relicense them.
   material from the original games is marked **LicenseRef-FAIR-USE** (Nintendo, Creatures Inc.,
   GAME FREAK inc.), and some files are LicenseRef-POKEMON-REBORN, CC0-1.0 or AGPL-3.0-only. The
   original `pokemon-emerald-pro.ttf` is downloaded only when the embedded subset cannot be loaded.
+  The ball sheet `images/pb.png` has six balls; the browser draws the other 21 balls onto it after it loads
+  (`view/ball-art.js`, public PR #75: copies of its own closed, opening and open frames in other colours). Nothing
+  of it is stored in this repository.
 - **Pokémon Showdown sprites** — `https://play.pokemonshowdown.com/sprites/` (`ani`, `gen5ani`,
   `gen5`, `trainers`). These images are not covered by Pokémon Showdown's
   MIT code license; they belong to their respective owners (Nintendo, Creatures Inc.,
@@ -260,7 +275,7 @@ into `dist/poke-battle.js`, and this project does not relicense them.
   Pokémon battle images, used when the animated Pokémon Showdown images are not available; and
   `…/sprites/badges/` at the same revision: the gym badge pictures of the right panel's badge tab; and
   `…/sprites/items/` at the same revision: the item pictures of the bags, the shop card and the petting screen's foods for the
-  items the PokeRogue item images do not draw (the Alola trial pictures are the Z-Crystals' bag pictures from there). They are
+  items the PokeRogue item images do not draw, and the right panel summary's caught ball for the balls `images/pb.png` does not draw (the Alola trial pictures are the Z-Crystals' bag pictures from there). They are
   fetched when shown and not stored in this repository.
   These images are not covered by the PokéAPI data license (section 1.7); they belong to their
   respective owners (Nintendo, Creatures Inc., GAME FREAK inc.).

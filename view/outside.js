@@ -5,13 +5,14 @@ import { SummaryScreen } from './ui/summary.js';
 import { showPartyBackdrop } from './ui/party.js';
 import { AmieScreen } from './amie.js';
 import { TrainingScreen } from './training.js';
+import { FishingScreen } from './fishing.js';
 
 export async function prepareOutside(scene, { mons = [] } = {}) {
   await Promise.all([
     ...Object.entries(UI_IMAGES).map(([key, path]) => scene.assets.image(key, path)),
     loadFont(scene.assets.base), scene.audio.preload(mons), scene.levels.preload(),
     ...mons.map(mon => scene.assets.mon(mon, false)),
-  ]);
+  ]).finally(scene.assets.clearPrefetch);
   scene.life.check();
   scene.cameras?.main?.setBackgroundColor?.('#000000');
   if (!scene.messages) scene.messages = new BattleMessage(scene, scene.options.parent, scene.life);
@@ -56,5 +57,11 @@ export function startAmie(scene, options) {
 export function startTraining(scene, options) {
   if (!scene.messages) throw new Error('Call prepareOutside before startTraining');
   const screen = scene.trainingScreen ??= new TrainingScreen(scene);
+  return screen.open(options);
+}
+
+export function startFishing(scene, options) {
+  if (!scene.messages) throw new Error('Call prepareOutside before startFishing');
+  const screen = scene.fishingScreen ??= new FishingScreen(scene);
   return screen.open(options);
 }

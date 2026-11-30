@@ -1,28 +1,27 @@
 import { findBlocks, findTags, parseChange, parseBattle, battlesIn, hashKey, seededIndex, speciesName, sharedForms, pickForm, messageId, norm, stripBlocksRead, lookupId } from './blocks.mjs';
 import { expForLevel, calcExpGain, growthOf as growthOfSpecies, DEFAULT_EXP_RATE, storyExpRate, STORY_EXP_PACE } from '../engine/exp.mjs';
-import { STATS, STATUS_IDS, battleOnlyBase, completeSet, fixedTeraType, autoTeraType, formGimmickMissing, formItemMissing, learnsetOf, toID, gmaxOf, takesMaxSoup, DYNAMAX_LEVEL_MAX } from '../engine/mon.mjs';
+import { STATS, STATUS_IDS, battleOnlyBase, completeSet, fixedTeraType, autoTeraType, formGimmickMissing, formItemMissing, learnsetOf, toID, gmaxOf, takesMaxSoup, DYNAMAX_LEVEL_MAX, abilitySlotOf } from '../engine/mon.mjs';
 import { levelEvolution, usesHeldItem, extraEvolutions, countOf, evolutionStops, ABSENT_TRADE_EVOLUTION, EVOLVE_FRIENDSHIP, lockMark, genMark } from '../engine/evolution.mjs';
 import { engineMember } from '../engine/input.mjs';
 import { escapeRe } from './norm.mjs';
 import { BAG_ITEMS, isBall, foodHeal } from '../engine/bag.mjs';
 import { ppUpCount } from '../engine/pp.mjs';
-import { DEFAULT_FORMAT, DEFAULT_RULE, formatRules, ruleFormat, formatRule } from '../engine/rules.mjs';
-import { waitingTrainer } from '../engine/core.mjs';
-import { HYPER_TRAIN_LEVEL, OUTSIDE_ITEMS, Z_RING_NAMES, DYNAMAX_BAND_NAMES, isZCrystalId, steedBase, formMoveOwners, EXP_SHARE } from './items.mjs';
+import { DEFAULT_FORMAT, DEFAULT_RULE, DEFAULT_GEN, formatRules, ruleFormat, formatRule } from '../engine/rules.mjs';
+import { waitingTrainer, battleShape } from '../engine/core.mjs';
+import { HYPER_TRAIN_LEVEL, OUTSIDE_ITEMS, REPELS, Z_RING_NAMES, DYNAMAX_BAND_NAMES, isZCrystalId, steedBase, formMoveOwners, EXP_SHARE } from './items.mjs';
 import { say } from './screen-text.mjs';
 import { isCustomItem, itemId, customInfo, addCustomItem, tidyCustomItems, storyDisc, itemAs } from './custom-items.mjs';
 import { TOOL_EFFECTS, ownerMonOf } from './tools.mjs';
-import { ITEM_EFFECTS_READY } from './item-effects.mjs';
 import { PARTY_MAX, MAX_LEVEL, MAX_MOVES, MAX_IV, EV_STAT_MAX, EV_TOTAL_MAX, OT_NAME_MAX, BOX_NAME_MAX, PLAYER_NAME } from './rules.mjs';
 import { bossBgm, personalName } from './named.mjs';
-import { foeGimmicks as foeGimmicksOf, dynamaxHere } from './gimmicks.mjs';
+import { foeGimmicks as foeGimmicksOf, dynamaxHere, gimmicksFor } from './gimmicks.mjs';
 import { outcomeOf } from './outcome.mjs';
 import { opponentPicture, foePartnerPicture } from './trainer-look.mjs';
 import { readStored, isRecord } from './stored.mjs';
 import { ruleError, ruleNote } from './failure.mjs';
 import { surveyBattles, dropOocs } from './chat.mjs';
-import { statusIn, battleScene, battleRegion, COMPAT_LINE_RE, FIELD_WEATHERS, compatPartnerStart, COMPAT_PARTNER_VARS } from './compat.mjs';
-import { badgeCount, earnedBadges, readLeague, leaguePlaces, leagueAt, leagueDate, keepRecords, LEAGUE_VAR, UNOVA_ERA_VAR } from './badges.mjs';
+import { battleScene, battleRegion, COMPAT_LINE_RE, FIELD_WEATHERS, compatPartnerStart, COMPAT_PARTNER_VARS } from './compat.mjs';
+import { badgeCount, earnedBadges, badgeIn, withBadge, withLeague, inLeague, badgeById, readLeague, leaguePlaces, leagueAt, leagueDate, keepRecords, LEAGUE_VAR, UNOVA_ERA_VAR } from './badges.mjs';
 import { changeFriendship, moveFriendship, friendshipStep, baseFriendship, friendshipLocked, FRIEND_BALL_FRIENDSHIP, FRIENDSHIP_STEPS, FRIENDSHIP_STEPS_SV, FOND_FRIENDSHIP } from '../engine/friendship.mjs';
 import { entry as nameEntry, koSpellings } from '../names/index.js';
 import { SAVE_VAR } from './save.mjs';
@@ -30,7 +29,8 @@ import { boxOf } from './diary.mjs';
 import { QUEUE_VAR, runAction } from './acts.mjs';
 import { IMPORT_VAR, readImports, applyImport, importPlace, inForce } from './import.mjs';
 import { SETTING_CHANGES_VAR, foldValues, ruleValues, rulesAt } from './setting-changes.mjs';
-import { BATTLE_RULE_VAR, foldCtxAt, genOption, genRuleOn, evolveGenOf, oneSpecialAt } from './battle-rule.mjs';
+import { CHAT_RULES_VAR } from './chat-rules.mjs';
+import { BATTLE_RULE_VAR, foldCtxAt, genOption, genRuleOn, rowsApart, evolveGenOf, oneSpecialAt, abilityEraOf } from './battle-rule.mjs';
 import { learnGenOf, metGenAt } from './learning.mjs';
 import { levelUpAt, evolutionLevelMoves } from '../engine/levelup.mjs';
 import { withMachineStandard, machineUsedUp, isMachineId } from './machine-standards.mjs';
@@ -42,6 +42,9 @@ import { eggChance, breedEgg, giftEgg, eggCycles, hatchSpeed, HATCH_FRIENDSHIP }
 import { evGain, clearBags, bagOf, traineeOf, setTrainee, isHungBag, setHungBag, refillEnergy, effortFollows, addStatExp, statExpVitamin } from './training.mjs';
 import { beatsRecord, recordOf, validRecord } from './amie-games.mjs';
 import { LAB_TIME, revivalOf, labOf, isLabId } from './fossil.mjs';
+import { statSet, wildPoints, basePoints, pointsOf, pointsWrong, tidyPoints, keptPoints, POINT_STAT_MAX, POINT_TOTAL_MAX } from './points.mjs';
+import { sceneAt } from './scene.mjs';
+import { START_MONEY } from './wallet.mjs';
 
 export const TABLE_VAR = '$pkb_states';
 
@@ -132,7 +135,7 @@ export function heldChanges(chat, table = readTable(chat)) {
   return surveyBattles(chat, table).held;
 }
 
-export const stateVars = () => [TABLE_VAR, SAVE_VAR, QUEUE_VAR, IMPORT_VAR, SETTING_CHANGES_VAR, BATTLE_RULE_VAR, `$${LEAGUE_VAR}`, `$${UNOVA_ERA_VAR}`, WORLD_VAR, ...new Set([...COMPAT_PARTNER_VARS, ...Object.values(COMPAT_WORLD_VARS)])];
+export const stateVars = () => [TABLE_VAR, SAVE_VAR, QUEUE_VAR, IMPORT_VAR, SETTING_CHANGES_VAR, BATTLE_RULE_VAR, CHAT_RULES_VAR, `$${LEAGUE_VAR}`, `$${UNOVA_ERA_VAR}`, WORLD_VAR, ...new Set([...COMPAT_PARTNER_VARS, ...Object.values(COMPAT_WORLD_VARS)])];
 
 const BOOK_FIELDS = ['badges', 'league', 'gyms'];
 
@@ -178,7 +181,7 @@ export function liveActions(chat, { uptoIndex, survey } = {}) {
   return live;
 }
 
-export function computeState(chat, ctx, { uptoIndex, survey: given } = {}) {
+export function computeState(chat, ctx, { uptoIndex, survey: given, open = false } = {}) {
   const table = readTable(chat);
   const messages = chat?.message ?? [];
   const last = Math.min(uptoIndex ?? messages.length - 1, messages.length - 1);
@@ -200,7 +203,35 @@ export function computeState(chat, ctx, { uptoIndex, survey: given } = {}) {
 
   const ctxAt = foldCtxAt(chat, ctx);
 
-  const settingsOf = i => { const at = ctxAt(i); return { ...foldValues(at), formGen: at.formGen ?? null, ...(at.learnFrom ? { learnFrom: at.learnFrom } : {}) }; };
+  const scene = sceneAt(chat);
+
+  const settingsOf = (i, time) => { const at = ctxAt(i, time); return { ...foldValues(at), formGen: at.formGen ?? null, ...(at.learnFrom ? { learnFrom: at.learnFrom } : {}),
+    ...(at.myGimmicks ? { myGimmicks: at.myGimmicks, battleRule: at.battleRule } : {}), era: String(abilityEraOf(at)) }; };
+
+  const savedAtFor = (i, blockKey) => (survey.battles.get(blockKey)?.index === i ? i : i - 1);
+
+  const toLatest = j => { const at = ctxAt(j, Infinity); return { ctx: at, rule: settingsOf(j, Infinity).rule, to: abilityEraOf(at), give: !!ruleValues(at).eraAbilities }; };
+
+  const battleOf = (engine, ctxThen) => ({ ...(({ formGen: _now, ...rest }) => rest)(ctxThen),
+    ...(Number.isInteger(engine.formGen) ? { formGen: engine.formGen } : {}), ...(engine.battleRule != null ? { battleRule: engine.battleRule } : {}) });
+
+  const virtualTag = (start, end, actions, status) => {
+    const before = crossTo(ctx?.sim, start, end.to, end.give);
+    const tail = crossTo(ctx?.sim, inRule(ctx?.sim, start, end.latest.rule), end.latest.to, end.latest.give);
+    const done = [];
+    let acted = tail;
+    for (const action of actions) {
+      const run = runAction(acted, action, { ...end.latest.ctx, status });
+      if (run.errors?.length && !hasTargets(acted, action)) break;
+      done.push(action);
+      acted = run.state;
+    }
+    if (!done.length) return { state: before, done };
+    const snap = clone(crossTo(ctx?.sim, acted, end.to, end.give));
+    const state = keepOrigins(before, snap, { ...end.met, status },
+      { baseline: abilityRecord(crossTo(ctx?.sim, tail, end.to, end.give)), dex: ctx?.sim?.Dex, carry: true, slots: end.give });
+    return { state: inRule(ctx?.sim, state, numbersOf(end.format ?? DEFAULT_FORMAT, state)), done };
+  };
 
   const worldOf = worldAt(chat);
 
@@ -215,28 +246,53 @@ export function computeState(chat, ctx, { uptoIndex, survey: given } = {}) {
 
   const partnerKey = i => (partner ? `${partner}:${!firstBattle || i < firstBattle.index ? 'b' : i === firstBattle.index ? firstBattle.start : 'a'}` : '');
 
-  const applyImportsAt = (i, start, at, reflected, seen) => importsAt(i).reduce((cur, imp) => {
-    const here = { ...at, ...ruleValues(ctxAt(i, imp.time)) };
-    let next = cur;
+  const absorbed = new Set();
+  const listedImports = key => (Array.isArray(table.meta?.[key]?.imports) ? table.meta[key].imports : []);
+
+  const applyImportsAt = (i, start, at, reflected, seen, list = importsAt(i).filter(imp => !absorbed.has(imp.id)), crossings = null, before = null) => list.reduce((cur, imp) => {
+    const timed = ctxAt(i, imp.time);
+
+    const fixed = !!ruleValues(timed).editedImports;
+    const here = fixed ? { ...timed, ...(at.status !== undefined ? { status: at.status } : {}), ...(at.ownBadges ? { ownBadges: true } : {}) } : { ...at, ...ruleValues(timed) };
+    if (fixed) crossings?.push({ to: abilityEraOf(here), give: !!ruleValues(here).eraAbilities });
+    let next = fixed ? crossEra(ctx?.sim, inRule(ctx?.sim, cur, here.rule, ruleValues(here).champPoints011), here) : cur;
+    if (before) next = before(next, imp, here);
     for (const action of heldActions(imp)) {
       if (!isReflected(action, reflected, seen)) next = runAction(next, action, here).state;
       reflected.add(action.id);
     }
     return partnerLock(next, applyImport(next, imp, here), partnerAt(i, Infinity, imp.time), here, importOrder(imp));
   }, start);
-  const importKeysAt = i => importsAt(i).map(imp => `${hashKey(JSON.stringify(imp))}:${Object.values(ruleValues(ctxAt(i, imp.time))).join(':')}`);
+  const importKeysAt = i => importsAt(i).map(imp => {
+    const timed = ctxAt(i, imp.time), rules = ruleValues(timed);
+    const more = rules.editedImports ? [...Object.values(foldValues(timed)), timed.battleRule, timed.formGen ?? '', timed.learnFrom ?? '', worldKey(discWorld(timed.world, timed.formGen, timed.battleRule)),
+      String(abilityEraOf(timed)), JSON.stringify(timed.chatRows ?? null)] : [];
+    return `${hashKey(JSON.stringify(imp))}:${[...Object.values(rules), ...more].join(':')}`;
+  });
+
+  const tagKey = i => findTags(parts[i]).filter(t => used(t.key)).map(t => {
+    const meta = table.meta?.[t.key];
+    if (typeof meta?.time === 'number') { const at = ctxAt(i, meta.time); return [t.key, at.battleRule, worldKey(discWorld(at.world, at.formGen, at.battleRule)), worldKey(at.world ?? {}), ...Object.values(settingsOf(i, meta.time))].join(':'); }
+    const engine = meta?.storyEnd?.engine;
+    if (!engine || !Object.hasOwn(engine, 'formGen')) return null;
+    const j = savedAtFor(i, meta.blockKey), then = ctxAt(j, Infinity);
+    return [t.key, worldKey(ctxAt(i).world ?? {}), then.battleRule, worldKey(discWorld(then.world, then.formGen, then.battleRule)), worldKey(then.world ?? {}),
+      ...Object.values(settingsOf(j, Infinity))].join(':');
+  }).filter(Boolean).join(',');
   const importKey = i => [...(i === 0 ? importKeysAt(-1) : []), ...importKeysAt(i)].join(',');
 
   const league = readLeague(chat);
-  const places = league && leaguePlaces(league, chat);
+  const places = league && leaguePlaces(league, chat, index => scene.latest(index));
   const leagueKey = i => (league ? [league.era, ...leagueAt(league, places, i).map(id => `${id}=${leagueDate(league, id)}`)].join(',') : '-');
 
   const since = [];
   messages.forEach((message, i) => { since[i + 1] = message?.role === 'char' ? i : since[i] ?? 0; });
 
   const book = (next, i) => {
-    const own = league ? { ...next, badges: leagueAt(league, places, i), league: { era: league.era } } : next;
-    const gyms = keepRecords(own.gyms, earnedBadges(own), { league, win, since: i < 0 ? Infinity : since[i] ?? 0 });
+    const own = league ? { ...next, badges: withLeague(next, leagueAt(league, places, i)), league: { era: league.era } } : next;
+
+    const storyDate = i >= 0 ? scene.in(i)?.date ?? null : null;
+    const gyms = keepRecords(own.gyms, earnedBadges(own), { league, win, since: i < 0 ? Infinity : since[i] ?? 0, storyDate });
     if (Object.keys(gyms).length) return { ...own, gyms };
     const { gyms: _, ...rest } = own;
     return rest;
@@ -254,11 +310,15 @@ export function computeState(chat, ctx, { uptoIndex, survey: given } = {}) {
     if (!info || (meta.storyEnd ? info.ended?.outcome : meta.outcome) !== 'win') return null;
     const block = battlesIn(messages[info.index], info.index, ctxAt(info.index)).find(b => b.key === meta.blockKey);
     const spec = block && parseBattle(block.body, ctxAt(info.index)).spec;
-    if (!spec?.boss) return null;
+
+    if (!spec?.boss || (spec.wild && ruleValues(ctxAt(info.index)).battleShape011)) return null;
     return { index: i, date: status?.date ?? null, party: hatchedParty(now).map(mon => ({ species: mon.set.species, ...(mon.set.name ? { name: mon.set.name } : {}) })),
       opponents: [spec.name, spec.foePartner?.name].filter(Boolean) };
   };
-  const keyOf = i => `${messageId(messages[i], i)}\u0001${messages[i]?.role}\u0001${parts[i]}\u0001${findTags(parts[i]).map(t => used(t.key)).filter(Boolean).join(',')}\u0001${heldIn(i)}\u0001${importKey(i)}\u0001${Object.values(settingsOf(i)).join('\u0001')}\u0001${leagueKey(i)}\u0001${partnerKey(i)}\u0001${worldKey(discOf(i))}`;
+
+  const walletAt = (next, at) => (scene.ours && ruleValues(at).wallet011 && next.wallet !== true
+    ? { ...next, wallet: true, money: (Number.isFinite(next.money) ? next.money : 0) + START_MONEY } : next);
+  const keyOf = i => `${messageId(messages[i], i)}\u0001${messages[i]?.role}\u0001${parts[i]}\u0001${findTags(parts[i]).map(t => used(t.key)).filter(Boolean).join(',')}\u0001${heldIn(i)}\u0001${importKey(i)}\u0001${Object.values(settingsOf(i)).join('\u0001')}\u0001${leagueKey(i)}\u0001${partnerKey(i)}\u0001${worldKey(discOf(i))}\u0001${scene.ours ? 1 : 0}\u0001${tagKey(i)}`;
   let from = 0;
   while (from <= last && from < folds.length && folds[from].key === keyOf(from)) from++;
   if (from <= last) folds.length = from; // later ones are stale
@@ -274,42 +334,203 @@ export function computeState(chat, ctx, { uptoIndex, survey: given } = {}) {
   const reflected = new Set([...seen].flatMap(key => reflectedBy(table, key)));
   const importedUpto = n => [...imports].filter(([at]) => at <= n).flatMap(([, list]) => list.flatMap(imp => heldActions(imp).map(action => action.id)));
   if (from) for (const id of importedUpto(from - 1)) reflected.add(id);
-  let state = from ? folds[from - 1].after : applyImportsAt(-1, inRule(ctx?.sim, emptyState(), settingsOf(-1).rule), ctxAt(-1), reflected, seen);
-  if (!from) state = book(state, -1);
+  let state = from ? folds[from - 1].after : applyImportsAt(-1, crossEra(ctx?.sim, inRule(ctx?.sim, emptyState(), settingsOf(-1).rule, settingsOf(-1).champPoints011), ctxAt(-1)), ctxAt(-1), reflected, seen);
+  if (!from) state = walletAt(book(state, -1), ctxAt(-1));
+
+  const tagsAt = i => findTags(parts[i]).filter(t => used(t.key)).map(t => {
+    const { storyEnd, blockKey } = table.meta[t.key] ?? {}, ended = storyEnd && survey.battles.get(blockKey)?.ended;
+    return { ...t, type: 'tag', start: ended?.index === i ? ended.start : t.start, written: t.start };
+  });
+
+  const opening = (i, start) => {
+    let state = start;
+    const ends = [], early = new Set(), joinedAt = new Map();
+    if (ruleValues(ctxAt(i)).editedImports) {
+      const counted = new Set(seen), held = new Set(reflected);
+      let after = false;
+      for (const t of tagsAt(i).sort((a, b) => a.start - b.start)) {
+        const meta = table.meta?.[t.key], engine = meta?.storyEnd?.engine;
+        const ended = !!engine && table.acts?.[t.key]?.v !== 2 && savedAtFor(i, meta.blockKey) !== i;
+        if (!ended || !endKnown(engine)) { after ||= ended; continue; }
+        counted.add(t.key);
+        const latest = toLatest(i - 1);
+        ends.push({ key: t.key, to: typeof engine.abilityEra === 'boolean' ? engine.abilityEra : latest.to, give: latest.give, latest, first: !after,
+          met: battleOf(engine, latest.ctx), format: engine.format, actions: meta.storyEnd.actions ?? [], counted: new Set(counted), held: new Set(held) });
+        for (const id of reflectedBy(table, t.key)) held.add(id);
+        after = true;
+      }
+    }
+
+    const queued = [];
+    if (ends[0]?.first) {
+      const first = new Set(ends[0].actions.map(action => action.id)), saved = [];
+      const later = new Set(tagsAt(i).filter(t => t.key !== ends[0].key && table.acts?.[t.key]?.v !== 2)
+        .flatMap(t => (table.meta?.[t.key]?.storyEnd?.actions ?? []).map(action => action.id)).filter(id => !first.has(id)));
+      for (const t of tagsAt(i).sort((a, b) => a.start - b.start)) {
+        const acts = table.acts?.[t.key];
+        if (acts?.v === 2) queued.push(...(acts.actions ?? []).filter(action => !later.has(action.id) && saved.every(held => held.has(action.id))));
+        else if (table.snaps?.[t.key] && !table.meta?.[t.key]?.storyEnd) saved.push(new Set(table.meta?.[t.key]?.held ?? []));
+      }
+    }
+    ends.forEach((end, k) => {
+      const ids = new Set(), actions = end.first ? [...queued, ...end.actions] : end.actions;
+      const runs = actions.filter(action => !ids.has(action.id) && !!ids.add(action.id) && !early.has(action.id) && !isReflected(action, end.held, end.counted));
+      const tagged = virtualTag(state, end, end.first ? runs : [], status);
+      for (const action of tagged.done) early.add(action.id);
+      state = tagged.state;
+      joinedAt.set(end.key, { era: state.abilityEra, then: ends.slice(k + 1) });
+    });
+    return { state, early, joinedAt };
+  };
+
   for (let i = from; i <= last; i++) {
     const name = messageId(messages[i], i);
     const here = ctxAt(i);
+    const tags = tagsAt(i);
+    const { state: opened, early, joinedAt } = opening(i, state);
+    state = opened;
 
-    state = inRule(ctx?.sim, state, here.rule);
+    const statusBefore = status;
+    // (and the ability era of the message - crossEra)
+    state = walletAt(crossEra(ctx?.sim, inRule(ctx?.sim, state, here.rule, ruleValues(here).champPoints011), here), here);
+    const crossings = [{ to: abilityEraOf(here), give: !!ruleValues(here).eraAbilities }];
 
     state = teraKept(state, { ...here, sim: ctx?.sim });
-    if (league) state = { ...state, badges: leagueAt(league, places, i) };
+    if (league) state = { ...state, badges: withLeague(state, leagueAt(league, places, i)) };
 
     if (messages[i]?.role === 'char') {
-      status = statusIn(messages[i]) ?? status;
-      state = storyMention(state, parts[i], here);
-      state = storyTick(state, name, { ...here, status }).state;
-      state = refillEnergy(afterMessage(state));
+      status = scene.in(i) ?? status;
+      state = ownTime(state, parts[i], name, here, status);
     }
-    const at = { ...here, status };
+    const at = { ...here, status, ...(scene.ours ? { ownBadges: true } : {}) };
 
-    const placed = t => { const { storyEnd, blockKey } = table.meta[t.key] ?? {}; const ended = storyEnd && survey.battles.get(blockKey)?.ended; return ended?.index === i ? ended.start : t.start; };
-    const tags = findTags(parts[i]).filter(t => used(t.key)).map(t => ({ ...t, type: 'tag', start: placed(t) }));
     const changes = findBlocks(parts[i], here).filter(b => b.kind === 'change').map((b, n) => ({ ...b, type: 'change', n }));
     const fills = {};
+
+    let waiting = [];
+    const retry = (last = false, only = null, now = at) => {
+      for (let moved = true; moved;) {
+        moved = false;
+        const stuck = new Set();
+        waiting = waiting.filter(entry => {
+          if (stuck.has(entry.key)) return true;
+          if ((only && !only(entry)) || !hasTargets(state, entry.action)) { stuck.add(entry.key); return true; }
+          state = runAction(state, entry.action, now).state;
+          moved = true;
+          return false;
+        });
+        if (moved || !last) continue;
+
+        const first = new Set();
+        waiting = waiting.filter(entry => {
+          if (first.has(entry.key)) return true;
+          first.add(entry.key);
+          if (only && !only(entry)) return true;
+          moved = true;
+          return false;
+        });
+      }
+    };
+    const savedAhead = new Map(tags.filter(t => table.snaps?.[t.key] && !table.meta?.[t.key]?.storyEnd && table.acts?.[t.key]?.v !== 2)
+      .map(t => [t.key, table.meta?.[t.key]?.time]));
+
+    const queuedBefore = imp => entry => heldActions(imp).some(action => action.id === entry.action.id)
+      || (imp.heal === undefined && imp.badges === undefined && typeof imp.time === 'number' && typeof entry.action.at === 'number' && entry.action.at < imp.time);
+    const ready = entry => (typeof entry.action.at !== 'number' || ![...savedAhead.values()].some(time => typeof time === 'number' && time < entry.action.at))
+      && importsAt(i).every(imp => absorbed.has(imp.id) || queuedBefore(imp)(entry));
     for (const event of [...tags, ...changes].sort((a, b) => a.start - b.start)) {
+      retry(false, ready);
       if (event.type === 'tag') {
-        const { storyEnd, blockKey } = table.meta?.[event.key] ?? {};
+        const meta = table.meta?.[event.key] ?? {};
+        const { storyEnd, blockKey } = meta;
         const acted = table.acts?.[event.key];
         seen.add(event.key);
 
-        for (const action of (acted?.v === 2 ? acted.actions : storyEnd?.actions) ?? []) if (!isReflected(action, reflected, seen)) state = runAction(state, action, at).state;
-        for (const id of reflectedBy(table, event.key)) reflected.add(id);
+        const tagAt = typeof meta.time === 'number' ? { ...ctxAt(i, meta.time), status, ...(scene.ours ? { ownBadges: true } : {}) } : at;
+        const fixed = !!ruleValues(tagAt).editedImports;
+
+        const inBlock = endKnown(storyEnd?.engine) && acted?.v !== 2 && survey.battles.get(blockKey)?.index === i && !!ruleValues(ctxAt(i, Infinity)).editedImports;
+        const runs = inBlock ? (storyEnd.actions ?? []).filter(action => !early.has(action.id) && !isReflected(action, reflected, seen)) : [];
+        let done = [];
+        if (runs.length) {
+          const latest = toLatest(i), engine = storyEnd.engine;
+          const tagged = virtualTag(state, { to: typeof engine.abilityEra === 'boolean' ? engine.abilityEra : latest.to, give: latest.give, latest,
+            met: battleOf(engine, latest.ctx), format: engine.format }, runs, status);
+          state = tagged.state;
+          done = tagged.done;
+        }
+
+        const parks = endKnown(storyEnd?.engine)
+          && !!ruleValues(ctxAt(savedAtFor(i, blockKey), Infinity)).editedImports;
+        let parked = false;
+        for (const action of (acted?.v === 2 ? acted.actions : storyEnd?.actions) ?? []) {
+          if (done.includes(action) || early.has(action.id) || isReflected(action, reflected, seen)) continue;
+          if (parked) { waiting.push({ action, key: event.key, written: event.written }); continue; }
+          const run = runAction(state, action, at);
+          if (run.errors?.length && parks && !hasTargets(state, action)) { waiting.push({ action, key: event.key, written: event.written }); parked = true; }
+          else state = run.state;
+        }
+
+        const holds = fixed && acted?.v !== 2 && !storyEnd ? listedImports(event.key) : [];
+        const prior = importsAt(i).filter(imp => holds.includes(imp.id) && !absorbed.has(imp.id));
+        const holding = new Set(reflectedBy(table, event.key));
+
+        const settled = entry => !holding.has(entry.action.id) && (typeof meta.time === 'number' && typeof entry.action.at === 'number' && entry.action.at !== meta.time
+          ? entry.action.at < meta.time : entry.written < event.written);
+        if (prior.length) {
+          for (const imp of prior) absorbed.add(imp.id);
+          state = applyImportsAt(i, state, at, reflected, seen, prior, crossings, (was, imp, there) => {
+            state = was;
+            retry(false, entry => settled(entry) && queuedBefore(imp)(entry), there);
+            return state;
+          });
+        }
+        for (const id of holding) reflected.add(id);
         if (acted?.v === 2) continue;
 
-        if (!storyEnd) state = teraKept(inRule(ctx?.sim, keepStoryDiscs(state, keepOrigins(state, withBook(clone(table.snaps[event.key]), state), at)), here.rule), { ...at, sim: ctx?.sim }, state);
+        if (!storyEnd) {
+          savedAhead.delete(event.key);
+
+          waiting = waiting.filter(entry => !holding.has(entry.action.id));
+          retry(true, settled);
+
+          const snap = withBook(clone(table.snaps[event.key]), state), sim = ctx?.sim, eras = !!ruleValues(tagAt).eraAbilities;
+          const target = snap.abilityEra !== undefined ? snap.abilityEra : meta.abilities ? abilityEraOf(tagAt) : state.abilityEra;
+          const before = crossTo(sim, state, target, eras);
+          if (snap.abilityEra !== undefined || meta.abilities) crossings.push({ to: target, give: eras });
+
+          const { formGen: _now, ...ranIn } = tagAt;
+          const met = Object.hasOwn(meta, 'formGen')
+            ? { ...ranIn, ...(Number.isInteger(meta.formGen) ? { formGen: meta.formGen } : {}), ...(meta.battleRule != null ? { battleRule: meta.battleRule } : {}) }
+            : tagAt;
+          const kept = keepStoryDiscs(state, keepOrigins(before, snap, fixed ? met : at, { baseline: meta.abilities, dex: sim?.Dex, carry: fixed, slots: fixed && eras }));
+          state = teraKept(fixed ? kept : inRule(sim, kept, here.rule, ruleValues(here).champPoints011), { ...at, sim }, state);
+        }
         else {
-          if (storyEnd.engine) state = applyBattles(state, [...storyEnd.engine.before ?? [], storyEnd.engine], at);
+
+          const { engine } = storyEnd, block = survey.battles.get(blockKey)?.index;
+          const j = savedAtFor(i, blockKey), latest = engine && Object.hasOwn(engine, 'formGen') ? ctxAt(j, Infinity) : null;
+          const own = !!latest && !!ruleValues(latest).editedImports;
+          const ran = own ? battleOf(engine, { ...latest, status: Number.isInteger(block) ? scene.latest(block) : status, ...(scene.ours ? { ownBadges: true } : {}) }) : at;
+          const metAt = own && battleOf(engine, { ...latest, status: j === i ? status : statusBefore });
+          const eraKnown = own && Object.hasOwn(engine, 'abilityEra');
+          if (engine && eraKnown && block === i) {
+
+            const to = typeof engine.abilityEra === 'boolean' ? engine.abilityEra : abilityEraOf(latest), give = !!ruleValues(latest).eraAbilities;
+            const crossed = crossTo(ctx?.sim, state, to, give);
+            state = metNewcomers(crossed, applyBattles(crossed, [...engine.before ?? [], engine], ran), metAt);
+            crossings.push({ to, give });
+          } else if (engine) {
+            const caught = new Set();
+            const applied = applyBattles(state, [...engine.before ?? [], engine], ran, { caught });
+            state = metAt ? metNewcomers(state, applied, metAt) : applied;
+
+            const joined = eraKnown && caught.size ? joinedAt.get(event.key) : null;
+            if (joined) {
+              let era = joined.era;
+              for (const step of [...joined.then, ...crossings]) ({ state, era } = joinedIn(ctx?.sim, state, caught, era, step.to, step.give));
+            }
+          }
           if (storyEnd.who) {
             const outcome = survey.battles.get(blockKey).ended.outcome;
             state = { ...state, trainers: { ...trainersOf(state), [storyEnd.who]: { ...clone(storyEnd.trainer), outcome } } };
@@ -327,13 +548,21 @@ export function computeState(chat, ctx, { uptoIndex, survey: given } = {}) {
       if (Object.keys(table.fills).length !== before) changed = true;
       ops.forEach((_, j) => { const key = `${name}:${event.key}:${j}`; if (Object.hasOwn(table.fills, key)) fills[key] = table.fills[key]; });
     }
-    state = book(applyImportsAt(i, state, at, reflected, seen), i);
+    retry(false, ready);
+    state = applyImportsAt(i, state, at, reflected, seen, undefined, null, (was, imp, there) => {
+      state = was;
+      retry(false, queuedBefore(imp), there);
+      return state;
+    });
+    retry(true);
+    state = book(state, i);
 
-    state = storyDiscs(state, withMachineStandard({ ...here, ...ruleValues(null) }, status?.region, discOf(i)));
+    state = storyDiscs(state, withMachineStandard({ ...here, ...ruleValues(null), discNext011: ruleValues(here).discNext011, discOrigin011: ruleValues(here).discOrigin011 }, status?.region, discOf(i)));
     if (keep) folds.push({ key: keyOf(i), after: state, fills, status, win });
   }
 
-  const after = teraKept(inRule(ctx?.sim, state, settingsOf(last + 1).rule), { ...ctxAt(last + 1), sim: ctx?.sim });
+  const opened = open && last + 1 < messages.length ? opening(last + 1, state).state : state;
+  const after = teraKept(crossEra(ctx?.sim, inRule(ctx?.sim, opened, settingsOf(last + 1).rule, settingsOf(last + 1).champPoints011), ctxAt(last + 1)), { ...ctxAt(last + 1), sim: ctx?.sim });
   const counted = new Set(parts.slice(0, last + 1).flatMap(text => findTags(text).map(t => t.key)).filter(used));
   return { state: keep && after === state ? clone(state) : after, table, changed, counted, reflected: new Set([...counted].flatMap(key => reflectedBy(table, key))),
     imported: new Set(importedUpto(last)), status };
@@ -410,6 +639,8 @@ function callNames(ctx, mon) {
   const base = nameEntry('species', ctx.sim.Dex.species.get(mon.set.species).baseSpecies);
   return [mon.set.name, ...koSpellings(base, ctx), base?.en].filter(Boolean);
 }
+
+export const ownTime = (state, text, name, here, status) => repelTick(refillEnergy(afterMessage(storyTick(storyMention(state, text, here), name, { ...here, status }).state)));
 
 export function storyMention(state, text, ctx) {
   const plain = storyText(text, ctx);
@@ -494,7 +725,9 @@ export function storyTick(state, name, ctx) {
   if (!state.party.some(isEgg) && !breeding?.chance && !labOf(state).length) return { state, events: [] };
   const { sim } = ctx;
   const next = clone(state), events = [];
-  const speed = hatchSpeed(hatchedParty(next).map(m => m.set.ability)) * (ctx.hatchRate ?? 1);
+
+  const abilities = ruleValues(ctx).eraAbilities && abilityEraOf(ctx) === false ? [] : hatchedParty(next).map(m => m.set.ability);
+  const speed = hatchSpeed(abilities) * (ctx.hatchRate ?? 1);
   for (const [i, mon] of next.party.entries()) {
     if (!isEgg(mon) || mon.egg.ready) continue;
     mon.egg.cycles = Math.max(0, Math.round((mon.egg.cycles - speed) * 1000) / 1000);
@@ -510,17 +743,27 @@ export function storyTick(state, name, ctx) {
   }
   const rng = rngFor(sim, `${name}:egg`);
   if (breeding?.chance && rng.random(100) < breeding.chance) {
-    const [a, b] = [breeding.a, breeding.b].map(m => next.party.find(p => p.uid === m.uid));
+
+    const slotted = !!ruleValues(ctx).eraAbilities;
+    const parents = [breeding.a, breeding.b].map(m => next.party.find(p => p.uid === m.uid));
+    const [a, b] = parents.map(p => (slotted || !p?.abilitySlot ? p : (({ abilitySlot: _, ...rest }) => rest)(p)));
     const { set, ball } = breedEgg(sim.Dex, a, b, rng, { levelUp: joiningLevelUp(ctx), oneSpecial: oneSpecialAt(ctx) }); // one Special IV in generations 1-2 (0.1.0 G4b)
     const egg = newEgg(ctx, set, uniqueUid(next, `e${hashKey(name)}`), ball);
     const list = next.party.length < PARTY_MAX ? next.party : next.box;
     list.push(egg);
     const inBox = list === next.box;
     events.push({ kind: 'egg', box: inBox ? boxOf(next, next.box.length - 1) : false, slot: inBox ? null : next.party.length,
-      parents: [a, b].map(m => next.party.indexOf(m) + 1).sort((x, y) => x - y) });
+      parents: parents.map(m => next.party.indexOf(m) + 1).sort((x, y) => x - y) });
   }
   events.push(...labTick(next, ctx));
   return { state: next, events };
+}
+
+export const repelOn = state => !!state?.repel;
+function repelTick(state) {
+  if (!state.repel) return state;
+  const { repel, ...rest } = state;
+  return repel.left > 0 ? { ...rest, repel: { ...repel, left: repel.left - 1 } } : rest;
 }
 
 function labTick(state, ctx) {
@@ -554,7 +797,8 @@ export function evolutionCheck(ctx, mon, party = [], badges = 0) {
   const { sim } = ctx;
   const species = sim.Dex.species.get(mon.set.species);
   const rules = formatRules(sim, ruleFormat(ctx.rule));
-  const stat = name => rules.stat(species.baseStats, mon.set, name);
+  const set = statSet(sim.Dex, mon, { autoPoints: ruleValues(ctx).champPoints011 });
+  const stat = name => rules.stat(species.baseStats, set, name);
   const status = ctx.status ?? null;
   return {
     mon: { species: species.name, gender: mon.set.gender, item: mon.set.item, uid: mon.uid, moves: mon.set.moves, nature: mon.natureOrig ?? mon.set.nature,
@@ -635,7 +879,7 @@ function storyDiscs(state, reading) {
   let items = null;
   for (const [id, info] of Object.entries(state.customItems ?? {})) {
     if (info?.disc || typeof info?.name !== 'string') continue;
-    const key = [info.name, reading.machineStd, reading.machineRegion, reading.machineGen].join('\u0001');
+    const key = [info.name, reading.machineStd, reading.machineRegion, reading.machineGen, reading.discNext011].join('\u0001');
     if (!storyDiscReads.has(key)) { const read = lookupId('items', info.name, { reading }); storyDiscReads.set(key, read && isMachineId(read) ? read : null); }
     const disc = storyDiscReads.get(key);
     if (disc) (items ??= { ...state.customItems })[id] = { ...info, disc };
@@ -659,13 +903,29 @@ function takeCustom(state, id, op, ctx, named = true) {
   if (named && isCustomItem(id) && !customInfo(state, id)) fail('itemNoName');
 }
 
+function ballIn(mon, ball) {
+  if (!ball) return;
+  mon.ball = ball;
+  if (ball === 'friendball') mon.friendship = FRIEND_BALL_FRIENDSHIP;
+}
+
+const ZONE_GOT = new Set(['battle', 'item', 'none', 'away', 'broke', 'tell', 'pick', 'den', 'denwish']);
+
+const zoneRecord = zone => isRecord(zone) && typeof zone.at === 'string' && typeof zone.key === 'string' && Number.isInteger(zone.n) && zone.n >= 0 && ZONE_GOT.has(zone.got);
+
+function formGimmickOff(dex, species, ctx) {
+  const rule = ctx.battleRule === 'champions' ? 'champions' : ctx.formGen ?? DEFAULT_GEN;
+  const open = gimmicksFor(ctx.myGimmicks, { rule, region: ctx.status?.region ?? null, dynamax: true });
+  return formGimmickMissing(dex, species, Number.isInteger(rule) ? rule : null, open);
+}
+
 function applyOp(state, op, ctx, fillKey, fill) {
   const { sim } = ctx;
   const format = stateFormat(state); // the rule this state's HP and PP are in
   switch (op?.op) {
     case 'add': {
 
-      const gimmick = formGimmickMissing(sim.Dex, op.set.species, ctx.formGen);
+      const gimmick = ctx.myGimmicks ? formGimmickOff(sim.Dex, op.set.species, ctx) : formGimmickMissing(sim.Dex, op.set.species, ctx.formGen);
       if (gimmick) {
         const written = sim.Dex.species.get(op.set.species);
         fill.notes.push(ruleNote('state.formGimmickGen', { species: written.name, gimmick: ruleNote(`state.gimmick.${gimmick}`) }));
@@ -680,11 +940,12 @@ function applyOp(state, op, ctx, fillKey, fill) {
       let set = fill.known;
       if (!set || toID(set.species) !== toID(op.set.species)) set = fill.made = fillSet(ctx, op.set, rngFor(sim, fillKey));
       const mon = newMon(ctx, clone(set), uniqueUid(state, `m${hashKey(fillKey)}`));
-      if (op.set.hpPercent !== undefined) mon.hp = hpFromPercent(sim, mon.set, op.set.hpPercent, false, format);
+      if (op.set.hpPercent !== undefined) mon.hp = hpFromPercent(sim, statSet(sim.Dex, mon, state), op.set.hpPercent, false, format);
       if (op.set.status) mon.status = op.set.status;
       if (mon.hp === 0) mon.status = 'fnt';
 
       if (op.ot) mon.ot = String(op.ot).trim().slice(0, OT_NAME_MAX);
+      ballIn(mon, op.ball);
             // A full party sends it to the box
       (op.to === 'box' || state.party.length >= PARTY_MAX ? state.box : state.party).push(mon);
       takeCustom(state, mon.set.item, op, ctx, false);
@@ -718,7 +979,7 @@ function applyOp(state, op, ctx, fillKey, fill) {
         if (fullHeal(op) && ruleValues(ctx).boxHeal) healBox(state, ctx);
         return;
       }
-      heal(sim, findMon(state, op.ref, ctx).mon, op, format);
+      heal(sim, findMon(state, op.ref, ctx).mon, op, state);
       return;
     }
     case 'rest': return shortRest(state, sim);
@@ -733,13 +994,17 @@ function applyOp(state, op, ctx, fillKey, fill) {
     }
     case 'item': {
 
+      if (op.zone !== undefined && !(zoneRecord(op.zone) && op.delta === 0)) fail('unknownOp', { op: 'zone' });
       const id = takenItem(state, op, ctx);
       if (!id) fail('itemNoName');
       takeCustom(state, id, op, ctx, op.delta > 0);
 
       if (op.fromBag && (state.bag[id] ?? 0) + op.delta < 0) fail('notInBag');
+
+      if (op.repel !== undefined && !(REPELS[id] === op.repel && op.delta === -1 && op.fromBag)) fail('unknownOp', { op: 'repel' });
       const count = Math.max(0, (state.bag[id] ?? 0) + op.delta);
       if (count) state.bag[id] = count; else delete state.bag[id];
+      if (op.repel !== undefined) state.repel = { item: id, left: Math.max(op.repel, state.repel?.left ?? 0) };
       return;
     }
     case 'release': {
@@ -830,6 +1095,13 @@ function applyOp(state, op, ctx, fillKey, fill) {
       mon.pending.moves = mon.pending.moves.filter(m => m !== move.id);
       return;
     }
+    case 'badge': {
+
+      const ids = ctx?.ownBadges ? op.ids ?? [] : (op.ids ?? []).filter(id => !inLeague(badgeById(id)));
+      const id = badgeIn(ids, ctx?.status?.region ?? null);
+      if (id) state.badges = withBadge(state, id, true);
+      return;
+    }
     case 'money': {
       if (state.money === null) return; // a chat whose money is tracked by a compatible bot
       state.money = Math.max(0, state.money + op.delta);
@@ -906,9 +1178,9 @@ function applyOp(state, op, ctx, fillKey, fill) {
       if (!STATS.includes(stat)) fail('unknownStat', { stat: op.stat });
 
       if (op.statExp && oneSpecialAt(ctx)) {
-        const oldMax = maxHp(sim, mon.set, format);
+        const oldMax = monMaxHp(sim, mon, state);
         if (!statExpVitamin(mon, stat)) fail('evsMax', { mon: monLabel(mon) });
-        keepHpGain(sim, mon, oldMax, format);
+        keepHpGain(sim, mon, oldMax, state);
         return;
       }
       const evs = mon.set.evs ??= {};
@@ -916,9 +1188,19 @@ function applyOp(state, op, ctx, fillKey, fill) {
       const amount = Math.trunc(Number(op.amount) || 0);
       const gain = evGain(evs, stat, amount);
       if (!gain) fail(amount < 0 ? 'evsZero' : 'evsMax', { mon: monLabel(mon) });
-      const oldMax = maxHp(sim, mon.set, format);
+      const oldMax = monMaxHp(sim, mon, state);
       evs[stat] += gain;
-      keepHpGain(sim, mon, oldMax, format);
+      keepHpGain(sim, mon, oldMax, state);
+      return;
+    }
+    case 'points': {
+
+      const { mon } = findMon(state, op.ref, ctx);
+      const wrong = pointsWrong(op.points);
+      if (wrong) fail(wrong, { mon: monLabel(mon), max: wrong === 'pointsStat' ? POINT_STAT_MAX : POINT_TOTAL_MAX });
+      const oldMax = monMaxHp(sim, mon, state);
+      mon.points = tidyPoints(op.points);
+      keepHpGain(sim, mon, oldMax, state);
       return;
     }
     case 'exp': {
@@ -946,6 +1228,9 @@ function applyOp(state, op, ctx, fillKey, fill) {
       if (!ability) fail('abilityNot', { mon: monLabel(mon), ability: op.ability });
       if (toID(ability) === toID(mon.set.ability)) fail('abilitySame', { mon: monLabel(mon), ability });
       mon.set.ability = ability;
+      delete mon.abilitySlot;
+
+      mon.chosenAbility = true;
       return;
     }
     case 'nature': {
@@ -968,10 +1253,10 @@ function applyOp(state, op, ctx, fillKey, fill) {
       const ivs = mon.set.ivs ??= {};
       const raise = stats.filter(s => (ivs[s] ?? MAX_IV) < MAX_IV);
       if (!raise.length) fail('ivsMax', { mon: monLabel(mon) });
-      const oldMax = maxHp(sim, mon.set, format);
+      const oldMax = monMaxHp(sim, mon, state);
       mon.hyper ??= {};
       for (const s of raise) { mon.hyper[s] = ivs[s]; ivs[s] = MAX_IV; }
-      keepHpGain(sim, mon, oldMax, format);
+      keepHpGain(sim, mon, oldMax, state);
       return;
     }
     case 'tera': {
@@ -991,6 +1276,7 @@ function applyOp(state, op, ctx, fillKey, fill) {
       const { species, has } = gmaxOf(sim.Dex, mon.set);
       if (!takesMaxSoup(species)) fail('gmaxNot', { mon: monLabel(mon) });
       if (has === op.on) fail('gmaxSame', { mon: monLabel(mon) });
+      keepPoints(state, sim, mon, species.name);
       mon.set.species = species.name;
       if (op.on) mon.set.gigantamax = true; else delete mon.set.gigantamax;
       return;
@@ -1089,12 +1375,12 @@ function applyOp(state, op, ctx, fillKey, fill) {
       const bags = Array.isArray(op.bags) ? op.bags : [];
       const bad = bags.find(id => !bagOf(id)) ?? (op.hung && !isHungBag(op.hung) ? op.hung.id ?? '' : undefined);
       if (bad !== undefined || (!bags.length && op.hung === undefined)) fail('trainBag', { bag: bad ?? '' });
-      const oldMax = maxHp(sim, mon.set, format);
+      const oldMax = monMaxHp(sim, mon, state);
       const { trainee, friendship } = clearBags(traineeOf(mon), bags);
       setTrainee(mon, trainee);
       if (op.hung !== undefined) setHungBag(mon, op.hung);
       if (friendship) addFriendship(mon, friendship, 'soothing', ctx);
-      keepHpGain(sim, mon, oldMax, format);
+      keepHpGain(sim, mon, oldMax, state);
       return;
     }
     case 'feed': {
@@ -1120,7 +1406,7 @@ function applyOp(state, op, ctx, fillKey, fill) {
       }
       setFullness(mon, fullnessOf(mon) + FULL_PER_FOOD);
       addFriendship(mon, friendship, 'food', ctx);
-      if (mon.hp !== 0 && op.heal !== false) heal(sim, mon, { hpAdd: foodHeal(maxHp(sim, mon.set, format)) }, format);
+      if (mon.hp !== 0 && op.heal !== false) heal(sim, mon, { hpAdd: foodHeal(monMaxHp(sim, mon, state)) }, state);
       return;
     }
     case 'puff': {
@@ -1142,9 +1428,9 @@ function applyOp(state, op, ctx, fillKey, fill) {
   fail('unknownOp', { op: op?.op });
 }
 
-function keepHpGain(sim, mon, oldMax, formatid) {
+function keepHpGain(sim, mon, oldMax, state) {
   if (mon.hp === null || mon.hp === undefined || mon.hp <= 0) return;
-  const max = maxHp(sim, mon.set, formatid);
+  const max = monMaxHp(sim, mon, state);
   mon.hp = Math.min(max, mon.hp + Math.max(0, max - oldMax));
   if (mon.hp >= max) mon.hp = null;
 }
@@ -1186,14 +1472,12 @@ function ppUpsFromSlots(moves, previous) {
 }
 
 export function healParty(state, ctx, op = {}) {
-  const format = stateFormat(state);
-  for (const mon of state.party) heal(ctx.sim, mon, op, format);
+  for (const mon of state.party) heal(ctx.sim, mon, op, state);
   if (fullHeal(op)) delete state.restsUsed;
 }
 
 function healBox(state, ctx) {
-  const format = stateFormat(state);
-  for (const mon of state.box) if (!isEgg(mon)) heal(ctx.sim, mon, {}, format);
+  for (const mon of state.box) if (!isEgg(mon)) heal(ctx.sim, mon, {}, state);
 }
 
 export const SHORT_RESTS = 2;
@@ -1209,7 +1493,7 @@ function shortRest(state, sim) {
   const format = stateFormat(state);
   for (const mon of state.party) {
     if (isEgg(mon) || mon.hp === 0) continue;
-    const max = maxHp(sim, mon.set, format);
+    const max = monMaxHp(sim, mon, state);
     const hp = Math.min(max, (mon.hp ?? max) + restShare(max));
     mon.hp = hp >= max ? null : hp;
     mon.status = '';
@@ -1224,17 +1508,17 @@ function shortRest(state, sim) {
 
 export function restHelps(state, sim) {
   const format = stateFormat(state);
-  const missing = mon => (mon.hp ?? Infinity) < maxHp(sim, mon.set, format) || mon.set.moves.some(id => { const { pp, maxpp } = movePp(sim, mon, id, format); return pp < maxpp; });
+  const missing = mon => (mon.hp ?? Infinity) < monMaxHp(sim, mon, state) || mon.set.moves.some(id => { const { pp, maxpp } = movePp(sim, mon, id, format); return pp < maxpp; });
   return state.party.some(mon => !isEgg(mon) && mon.hp !== 0 && (!!mon.status || missing(mon)));
 }
 
 const fullHeal = ({ hpPercent, hpAdd, statusOnly, revive }) => hpPercent === undefined && hpAdd === undefined && !statusOnly && !revive;
-function heal(sim, mon, { hpPercent, hpAdd, statusOnly, revive }, formatid) {
-  const fainted = mon.hp === 0;
+function heal(sim, mon, { hpPercent, hpAdd, statusOnly, revive }, state) {
+  const fainted = mon.hp === 0, formatid = stateFormat(state), set = statSet(sim.Dex, mon, state);
   if (hpAdd !== undefined) {
 
     if (fainted) fail('fainted', { mon: monLabel(mon) });
-    const max = maxHp(sim, mon.set, formatid);
+    const max = maxHp(sim, set, formatid);
     const hp = Math.min(max, (mon.hp ?? max) + Math.max(0, Number(hpAdd) || 0));
     mon.hp = hp >= max ? null : hp;
     return;
@@ -1245,13 +1529,13 @@ function heal(sim, mon, { hpPercent, hpAdd, statusOnly, revive }, formatid) {
   }
   if (revive) {
     if (!fainted) return;
-    mon.hp = hpPercent === undefined ? null : hpFromPercent(sim, mon.set, hpPercent, true, formatid);
+    mon.hp = hpPercent === undefined ? null : hpFromPercent(sim, set, hpPercent, true, formatid);
     mon.status = '';
     return;
   }
   if (hpPercent !== undefined) {
         // A fainted Pokemon only gets up with "revive"
-    if (!fainted) mon.hp = hpFromPercent(sim, mon.set, hpPercent, true, formatid);
+    if (!fainted) mon.hp = hpFromPercent(sim, set, hpPercent, true, formatid);
     return;
   }
 
@@ -1335,7 +1619,7 @@ const expCandyOf = amount => Object.keys(OUTSIDE_ITEMS).find(id => OUTSIDE_ITEMS
 
 export function levelUpOutside(mon, delta, ctx, rng, { effort, party = [], badges = 0, format = DEFAULT_FORMAT, levelFriendship = true, state = null } = {}) {
   const { sim } = ctx;
-  effort ??= formatRules(sim, format).effort;
+  effort ??= effortHere(sim, format, ctx);
   const next = clone(mon);
   const set = next.set;
   const from = set.level;
@@ -1352,9 +1636,9 @@ export function levelUpOutside(mon, delta, ctx, rng, { effort, party = [], badge
 
   if (effort) set.evs = gainEffort({ ...set.evs }, outsideDefeats(growth ?? 'mediumfast', from, to), rng);
 
-  const oldMax = maxHp(sim, { ...mon.set }, format);
+  const oldMax = maxHp(sim, statSet(sim.Dex, mon, state), format);
   set.level = to;
-  const newMax = maxHp(sim, set, format);
+  const newMax = maxHp(sim, statSet(sim.Dex, next, state), format);
   if (next.hp !== null && next.hp > 0) next.hp = Math.min(newMax, next.hp + newMax - oldMax);
 
   next.pending.levels += to - from;
@@ -1399,12 +1683,16 @@ function changeForm(state, ctx, mon, op, format) {
   const { sim } = ctx;
   const from = sim.Dex.species.get(mon.set.species), to = sim.Dex.species.get(String(op.species ?? ''));
   if (!to.exists || to.battleOnly || to.baseSpecies !== from.baseSpecies || to.name === from.name) fail('formNot', { mon: monLabel(mon), species: op.species });
-  const oldMax = maxHp(sim, mon.set, format);
+  const oldMax = monMaxHp(sim, mon, state);
+  keepPoints(state, sim, mon, to.name);
   const kept = mon.formAbility && Object.values(to.abilities).find(a => toID(a) === toID(mon.formAbility));
   const slot = Object.keys(from.abilities).find(k => toID(from.abilities[k]) === toID(mon.set.ability));
   if (kept) delete mon.formAbility;
   else if (slot && !to.abilities[slot]) mon.formAbility = mon.set.ability;
-  mon.set.ability = kept || sameSlotAbility(from, mon.set.ability, to);
+
+  const carried = !kept && ruleValues(ctx).eraAbilities && mon.abilitySlot ? to.abilities[mon.abilitySlot] : null;
+  mon.set.ability = kept || carried || sameSlotAbility(from, mon.set.ability, to);
+  if (carried) delete mon.abilitySlot;
   mon.set.species = to.name;
   for (const [old, now] of op.moves ?? []) {
     const at = mon.set.moves.indexOf(toID(old));
@@ -1429,13 +1717,25 @@ function changeForm(state, ctx, mon, op, format) {
   const otherForms = move => (formMoveOwners(move) ?? []).filter(form => sim.Dex.species.get(form).baseSpecies === to.baseSpecies);
   mon.pending.moves = mon.pending.moves.filter(move => { const owners = otherForms(move); return !owners.length || owners.includes(to.name); });
   settlePending(mon);
-  keepHpGain(sim, mon, oldMax, format);
+  keepHpGain(sim, mon, oldMax, state);
   markDex(state, sim, to.name, true);
 }
 
-function sameSlotAbility(from, ability, to) {
-  const slot = Object.keys(from.abilities).find(k => toID(from.abilities[k]) === toID(ability)) ?? '0';
+function keepPoints(state, sim, mon, to) {
+  const kept = keptPoints(sim.Dex, mon, to, !!state.autoPoints);
+  if (kept) mon.points = kept;
+}
+
+const heldSlot = (species, ability, kept = null) => abilitySlotOf(species, ability, kept) ?? '0';
+
+function sameSlotAbility(from, ability, to, kept = null) {
+  const slot = heldSlot(from, ability, kept);
   return to.abilities[slot] ?? to.abilities['0'];
+}
+
+function keepSlot(from, mon, to) {
+  const slot = heldSlot(from, mon.set.ability, mon.abilitySlot);
+  if (to.abilities[slot]) delete mon.abilitySlot; else if (slot !== '0') mon.abilitySlot = slot;
 }
 
 function evolve(state, ctx, mon, target, { decoration, taught = false } = {}) {
@@ -1444,7 +1744,11 @@ function evolve(state, ctx, mon, target, { decoration, taught = false } = {}) {
   const to = sim.Dex.species.get(target);
   if (!to.exists) fail('unknownSpecies', { species: target });
   const before = clone(mon);
-  mon.set.ability = sameSlotAbility(from, mon.set.ability, to);
+  keepPoints(state, sim, mon, to.name);
+  const slotted = !!ruleValues(ctx).eraAbilities;
+  const ability = sameSlotAbility(from, mon.set.ability, to, slotted ? mon.abilitySlot : null);
+  if (slotted) keepSlot(from, mon, to);
+  mon.set.ability = ability;
   mon.set.species = to.name;
   if (usesHeldItem(sim.Dex, to.name, mon.set.item)) mon.set.item = '';
   if (decoration) mon.decoration = itemId(decoration);
@@ -1460,10 +1764,13 @@ function evolve(state, ctx, mon, target, { decoration, taught = false } = {}) {
   for (const name of extraEvolutions(sim.Dex, from.name, to.name)) {
     if (state.party.length >= PARTY_MAX || !(state.bag.pokeball > 0)) break;
     const extra = sim.Dex.species.get(name);
-    const set = { ...clone(before.set), species: extra.name, ability: extra.abilities['0'], item: '', name: '', gender: extra.gender === 'N' ? '' : before.set.gender };
+
+    const slot = slotted ? heldSlot(from, before.set.ability, before.abilitySlot) : '0', has = !!extra.abilities[slot];
+    const set = { ...clone(before.set), species: extra.name, ability: has ? extra.abilities[slot] : extra.abilities['0'], item: '', name: '', gender: extra.gender === 'N' ? '' : before.set.gender };
     const { metGen: _, ...made } = newMon(ctx, set, uniqueUid(state, `${mon.uid}-${extra.id}`)); // met where the Pokemon it comes from was
-    const born = { ...made, ball: 'pokeball', ...(before.exp === undefined ? {} : { exp: before.exp }), ...(before.ot ? { ot: before.ot } : {}),
-      ...(Number.isInteger(before.metGen) ? { metGen: before.metGen } : {}) };
+    const born = { ...made, ball: 'pokeball', ...(!has && slot !== '0' ? { abilitySlot: slot } : {}), ...(before.exp === undefined ? {} : { exp: before.exp }), ...(before.ot ? { ot: before.ot } : {}),
+      ...(Number.isInteger(before.metGen) ? { metGen: before.metGen } : {}), ...(before.hadAbility ? { hadAbility: true } : {}), ...(before.tookHidden ? { tookHidden: true } : {}),
+      ...(before.chosenAbility ? { chosenAbility: true } : {}) };
     state.bag.pokeball -= 1;
     if (!state.bag.pokeball) delete state.bag.pokeball;
     state.party.push(born);
@@ -1473,14 +1780,14 @@ function evolve(state, ctx, mon, target, { decoration, taught = false } = {}) {
 
 // -- Battle result ---------------------------------------------
 
-export function applyBattleResult(before, result, ctx, { battle = null, outcome = outcomeOf(result), start = null, format = null } = {}) {
+export function applyBattleResult(before, result, ctx, { battle = null, outcome = outcomeOf(result), start = null, format = null, caught: catches = null } = {}) {
   const { sim } = ctx;
   const state = clone(before);
 
   const own = stateFormat(state);
-  const hpIn = (member, set) => {
+  const hpIn = (member, mon, share = false) => {
     if (member.hp <= 0) return 0;
-    if (format && format !== own) return shareOf(member.hp, member.maxhp, maxHp(sim, set, own));
+    if ((format && format !== own) || share) return shareOf(member.hp, member.maxhp, monMaxHp(sim, mon, state));
     return member.hp >= member.maxhp ? null : member.hp;
   };
   const mine = result.sides.find(s => s.id === 'p1');
@@ -1493,6 +1800,8 @@ export function applyBattleResult(before, result, ctx, { battle = null, outcome 
     const count = Math.max(0, (state.bag[id] ?? 0) - 1);
     if (count) state.bag[id] = count; else delete state.bag[id];
   }
+
+  for (const [id, n] of result.raidRewards ?? []) if (Number.isInteger(n) && n > 0) state.bag[id] = (state.bag[id] ?? 0) + n;
   tidyCustomItems(state);
 
   for (const member of mine?.team ?? []) {
@@ -1524,7 +1833,7 @@ export function applyBattleResult(before, result, ctx, { battle = null, outcome 
 
     const ppUps = ppUpsFromSlots(mon.set.moves.map(id => slots.get(id) ?? { id }), mon.ppUps);
     if (ppUps) mon.ppUps = ppUps; else delete mon.ppUps;
-    mon.hp = member.fainted ? 0 : hpIn(member, mon.set);
+    mon.hp = member.fainted ? 0 : hpIn(member, mon);
     mon.status = mon.hp === 0 ? 'fnt' : member.status || '';
     mon.pending.moves = mon.pending.moves.filter(id => !mon.set.moves.includes(id));
 
@@ -1563,16 +1872,19 @@ export function applyBattleResult(before, result, ctx, { battle = null, outcome 
       ...(foe.gigantamax === true ? { gigantamax: true } : {}), ...(Number.isInteger(foe.dynamaxLevel) ? { dynamaxLevel: foe.dynamaxLevel } : {}),
     };
     const uid = uniqueUid(state, `c${hashKey(JSON.stringify([set, caught.turn, result.turn]))}`);
+    catches?.add(uid);
 
     if (!set.teraType && ruleValues(ctx).catchTera010) set.teraType = autoTeraType(sim.Dex.species.get(set.species), uid) || undefined;
     const mon = newMon(ctx, set, uid);
-    mon.hp = hpIn(foe, mon.set);
+
+    mon.hp = hpIn(foe, mon, formatRules(sim, own).champions && !!state.autoPoints);
     mon.status = foe.status || '';
     mon.pp = Object.fromEntries(foe.moves.filter(m => m.pp < m.maxpp).map(m => [m.id, m.pp]));
+
+    if (caught.raid) { mon.hp = null; mon.status = ''; mon.pp = {}; }
     const ppUps = ppUpsFromSlots(foe.moves, null); // opponents without it in the spec have 0
     if (ppUps) mon.ppUps = ppUps;
-    if (caught.ball) mon.ball = caught.ball;
-    if (caught.ball === 'friendball') mon.friendship = FRIEND_BALL_FRIENDSHIP;
+    ballIn(mon, caught.ball);
         // The actual box slot is decided here: last
     (caught.toBox || state.party.length >= PARTY_MAX ? state.box : state.party).push(mon);
     markDex(state, sim, set.species, true);
@@ -1580,8 +1892,8 @@ export function applyBattleResult(before, result, ctx, { battle = null, outcome 
   return state;
 }
 
-export function applyBattles(before, battles, ctx, { battle = null } = {}) {
-  return battles.reduce((state, { start, result, outcome, format }, i) => applyBattleResult(state, result, ctx, { battle: i ? null : battle, outcome, start, format }), before);
+export function applyBattles(before, battles, ctx, { battle = null, caught = null } = {}) {
+  return battles.reduce((state, { start, result, outcome, format }, i) => applyBattleResult(state, result, ctx, { battle: i ? null : battle, outcome, start, format, caught }), before);
 }
 
 function gainLevel(ctx, mon, end, from) {
@@ -1626,21 +1938,26 @@ export const stageOf = spec => battlesBefore(spec).length + 1;
 
 export const backToBack = spec => battlesBefore(spec).length > 0 || !!waitingTrainer(spec);
 
+export const formatNumbers = format => { try { return formatRule(format); } catch { return null; } };
+
+const numbersOf = (format, state) => formatNumbers(format) ?? ruleOf(state);
+
 export function nextStageSpec(spec, result, state, ctx, { seed }) {
   const waiting = waitingTrainer(spec);
   if (!waiting || outcomeOf(result) !== 'win') return null;
   const { log, screen, ...ended } = result;
   const before = [...battlesBefore(spec), battleRecord(spec, ended)];
-  const now = inRule(ctx.sim, applyBattles(state, before, ctx), formatRule(spec.formatid));
+  const applied = applyBattles(state, before, ctx);
+  const now = inRule(ctx.sim, applied, numbersOf(spec.formatid, applied));
   const { foePartner, double, partner, ...same } = spec;
 
   const learned = new Map(spec.p1.team.map(member => [member.uid, member.learnGen]));
-  const team = playerTeam(now, ctx).map(({ learnGen: own, ...member }) => {
+  const team = playerTeam(now, ctx, formatRules(ctx.sim, spec.formatid || stateFormat(now)).champions).map(({ learnGen: own, ...member }) => {
     const gen = learned.has(member.uid) ? learned.get(member.uid) : own;
     return Number.isInteger(gen) ? { ...member, learnGen: gen } : member;
   });
   return { ...same, seed: [...seed], p1: { ...spec.p1, team }, p2: waiting,
-    ...(spec.bag ? { bag: { ...otherBag(spec.bag), ...battleBag(now, toolsIn(spec)), caughtSpecies: [...now.dex.caught] } } : {}), teraOrb: hasTeraOrb(now),
+    ...(spec.bag ? { bag: { ...otherBag(spec.bag), ...battleBag(now, toolsIn(spec), { held: heldIn(spec) }), caughtSpecies: [...now.dex.caught] } } : {}), teraOrb: hasTeraOrb(now),
     ...(Object.hasOwn(spec, 'keyStone') ? { keyStone: hasKeyStone(now) } : {}), // the Key Stone field as the first battle had it (keyStoneMega)
     ...(Object.hasOwn(spec, 'zRing') ? { zRing: hasZRing(now) } : {}),
 
@@ -1648,28 +1965,43 @@ export function nextStageSpec(spec, result, state, ctx, { seed }) {
     ...(Object.hasOwn(spec, 'dynamaxShown') ? { dynamaxShown: spec.dynamaxShown || dynamaxLevelShown(now, null) } : {}), before };
 }
 
-const playerTeam = (state, ctx) => hatchedParty(state).map(mon => {
+const playerTeam = (state, ctx, champions = false) => hatchedParty(state).map(mon => {
   const member = engineMember(mon, state.customItems), gen = learnGenOf(ctx, mon, state);
+
+  const points = champions ? pointsOf(ctx.sim.Dex, mon, !!state.autoPoints) : null;
+  if (points) member.points = { ...points };
   return gen === null ? member : { ...member, learnGen: gen };
 });
 
-function battleBag(state, setting = true) {
-  const tools = setting && ITEM_EFFECTS_READY;
+function foePoints(dex, members, wild, seed) {
+  for (const member of members ?? []) member.points = wild ? wildPoints(`${seed}|${member.uid}|${toID(member.set.species)}`) : basePoints(dex.species.get(member.set.species));
+}
+
+const heldTools = state => Object.fromEntries(hatchedParty(state).flatMap(mon => {
+  const info = customInfo(state, mon.set?.item);
+  if (!TOOL_EFFECTS.includes(info?.effect)) return [];
+  const { name, emoji, effect, owner, ownerMon } = info;
+  return [[mon.uid, { id: mon.set.item, name, emoji, tag: effect, ...(owner ? { owner } : {}), ...(effect === 'cheer' && ownerMon ? { ownerMon } : {}) }]];
+}));
+
+function battleBag(state, setting = true, { held: heldOn = true } = {}) {
   const effectOf = id => customInfo(state, id)?.effect;
   const isTool = id => TOOL_EFFECTS.includes(effectOf(id));
   const held = Object.entries(state.bag).filter(([id]) => BAG_ITEMS[id] || isBall(id) || effectOf(id));
-  const items = Object.fromEntries(tools ? held : held.filter(([id]) => !isTool(id)));
+  const items = Object.fromEntries(setting ? held : held.filter(([id]) => !isTool(id)));
   const story = Object.keys(items).filter(isCustomItem).map(id => [id, customInfo(state, id)]);
   const foods = Object.fromEntries(story.filter(([, info]) => info.effect === 'food').map(([id, { name, emoji }]) => [id, { name, emoji }]));
   const toolMap = Object.fromEntries(story.filter(([, info]) => TOOL_EFFECTS.includes(info.effect))
     .map(([id, { name, emoji, effect, owner, ownerMon }]) => [id, { name, emoji, tag: effect, ...(owner ? { owner } : {}), ...(effect === 'cheer' && ownerMon ? { ownerMon } : {}) }]));
   return { items, ...(Object.keys(foods).length ? { foods } : {}), ...(Object.keys(toolMap).length ? { tools: toolMap } : {}),
-    ...(tools ? {} : { offTools: held.map(([id]) => id).filter(isTool) }) };
+    ...(setting ? {} : { offTools: held.map(([id]) => id).filter(isTool) }), ...(setting && heldOn ? { held: heldTools(state) } : {}) };
 }
 
 export const toolsIn = spec => !Array.isArray(spec?.bag?.offTools);
 
-const otherBag = ({ items, foods, tools, offTools, ...rest }) => rest;
+const heldIn = spec => Object.hasOwn(spec?.bag ?? {}, 'held');
+
+const otherBag = ({ items, foods, tools, offTools, held, ...rest }) => rest;
 const hasTeraOrb = state => (state.bag.teraorb ?? 0) > 0;
 
 const hasKeyStone = state => Object.entries(state.bag).some(([id, count]) => count > 0
@@ -1691,6 +2023,8 @@ export const dynamaxLevelShown = (state, region) => region === 'galar' || hasDyn
 /** The items the party and box Pokemon hold (ids, '' for none) */
 const heldIds = state => [...(state?.party ?? []), ...(state?.box ?? [])].map(mon => toID(mon?.set?.item ?? ''));
 
+export const heldItems = state => [...new Set(heldIds(state).filter(Boolean))];
+
 export const oneOfsOwned = state => {
   const keys = [['teraorb', hasTeraOrb], ['keystone', hasKeyStone], ['zring', hasZRing], ['dynamaxband', hasDynamaxBand]]
     .filter(([, has]) => has({ bag: {}, ...state })).map(([id]) => id);
@@ -1701,7 +2035,7 @@ export const oneOfsOwned = state => {
 export const ownsExpShare = state => (state.bag?.[EXP_SHARE] ?? 0) > 0 || heldIds(state).includes(EXP_SHARE);
 
 export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, player, expShare, eraGimmicks, expRate = DEFAULT_EXP_RATE, status = null, effectItems = true, foeGimmicks = 'pokerogue',
-  earlierRegion = null, blockFirst = false } = {}) {
+  myGimmicks = null, earlierRegion = null, blockFirst = false, safariZone = false } = {}) {
   if (!hatchedParty(state).length) fail('noParty');
   if (!hatchedParty(state).some(m => m.hp !== 0)) fail('allFainted');
   const { sim } = ctx;
@@ -1710,7 +2044,8 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
   const { sprite, silhouette } = opponentPicture(battle, picture);
   const bgm = bossBgm({ wild: battle.wild, boss: battle.boss, sprite, name: battle.name, trainerClass: battle.trainerClass });
 
-  const p1 = playerTeam(state, ctx);
+  const format = formatid || stateFormat(state), champions = formatRules(sim, format).champions;
+  const p1 = playerTeam(state, ctx, champions);
 
   const past = pairPast(sim, battle.team, trainersOf(state)[trainerKey(battle)]?.team ?? []);
   const p2 = battle.team.map((teamSet, i) => blockMember(sim, teamSet, `foe-${i + 1}`, past[i]));
@@ -1722,8 +2057,13 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
     }
   }
 
+  if (wildBoss(battle, ctx)) for (const member of p2) member.set.perfectIvs = Math.max(member.set.perfectIvs ?? 0, WILD_BOSS_PERFECT_IVS);
+
   const partner = battle.partner && { name: battle.partner.name || say(ctx.lang, 'spec.partner'),
     team: battle.partner.team.map((teamSet, i) => blockMember(sim, teamSet, `ally-${i + 1}`, null)) };
+
+  const partners = battle.partners?.length > 1 ? battle.partners.map((group, k) => ({ name: group.name || say(ctx.lang, 'spec.partner'),
+    team: group.team.map((teamSet, i) => blockMember(sim, teamSet, `ally${k + 1}-${i + 1}`, null)) })) : null;
 
   const second = battle.foePartner && foePartnerPicture(battle, picture);
   const foePartner = battle.foePartner && { name: battle.foePartner.name || say(ctx.lang, 'spec.foePartner'),
@@ -1733,14 +2073,32 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
   const regionRule = !!ruleValues(ctx).battleRegion;
   const region = regionRule ? battleRegion({ block: battle.region ?? null, status: status?.region ?? null, earlier: earlierRegion, blockFirst }) : status?.region ?? null;
 
-  const gimmicks = foeGimmicksOf(sim.Dex, foeGimmicks, { battle, region, seed, levelUp: ctx.levelUp, p2, partner: partner?.team, foePartner: foePartner?.team, unknownRogue: regionRule,
-    gen: ctx.formGen ?? null });
+  const rows = !!ruleValues(ctx).gimmickRows011 && myGimmicks != null, bossDynamax = !!ruleValues(ctx).dmaxBoss011;
+
+  const apart = rows && rowsApart(ctx.battleRule, ruleValues(ctx));
+
+  const rowRule = champions ? 'champions' : ctx.formGen ?? DEFAULT_GEN;
+
+  const unknownRogue = regionRule && (!rows || !ruleValues(ctx).regionNone011);
+  const gimmicks = foeGimmicksOf(sim.Dex, foeGimmicks, { battle, region, seed, levelUp: ctx.levelUp, p2, partner: partner?.team, foePartner: foePartner?.team, unknownRogue,
+    gen: ctx.formGen ?? null, rows, rule: rowRule, bossDynamax });
+  const here = dynamaxHere(battle, region, { bossOnly: bossDynamax });
+  const mine = rows ? gimmicksFor(myGimmicks, { rule: rowRule, region, dynamax: here }) : null;
+
+  const open = rows ? [...new Set([...mine, ...(gimmicks.foeGimmick && gimmicks.foeGimmick !== 'none' ? [gimmicks.foeGimmick] : []), ...(gimmicks.foeGimmick === 'z' ? ['ultra'] : [])])] : null;
   if (gimmicks.p2) p2.splice(0, p2.length, ...gimmicks.p2);
   if (gimmicks.partner) partner.team = gimmicks.partner;
   if (gimmicks.foePartner) foePartner.team = gimmicks.foePartner;
+  const pointsRule = champions && !!ruleValues(ctx).champPoints011;
+  if (pointsRule) {
+    foePoints(sim.Dex, p2, !!battle.wild, seed);
+    foePoints(sim.Dex, partner?.team, false, seed);
+    foePoints(sim.Dex, foePartner?.team, false, seed);
+  }
   return {
     ...(seed ? { seed: [...seed] } : {}),
-    formatid: formatid || stateFormat(state),
+    formatid: format,
+    ...(pointsRule ? { hiddenEffort: true } : {}), // engine/exp.mjs - EVs still rise, in hiding, in a Champions battle
     p1: { name: ctx.playerName || PLAYER_NAME, team: p1,
 
       ...(player ? { trainerSprite: player.gender } : {}), ...(player?.silhouette ? { trainerSilhouette: true } : {}) },
@@ -1755,13 +2113,14 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
       ...(battle.oldTitles ? {} : { namedTitles: true }),
 
       ...(battle.oldJapanese ? {} : { namedJapanese: true }),
-      env: { night: time === 'night', cave: CAVE_BIOMES.has(place), water: WATER_BIOMES.has(place) },
+      // safari: a wild battle's Bag shows Safari Balls only (director/bag.js)
+      env: { night: time === 'night', cave: CAVE_BIOMES.has(place), water: WATER_BIOMES.has(place), ...(safariZone ? { safari: true } : {}) },
     },
     wild: !!battle.wild,
     boss: !battle.wild && !!battle.boss,
 
-    ...(genOption('expShare', ctx.battleRule, expShare) === 'gen' ? { expShare: 'gen', ...(ownsExpShare(state) ? { expShareOwned: true } : {}) } : {}),
-    ...(genRuleOn(ctx.battleRule) ? { eraGimmicks: genOption('eraGimmicks', ctx.battleRule, eraGimmicks) } : {}),
+    ...(genOption('expShare', ctx.battleRule, expShare, apart) === 'gen' ? { expShare: 'gen', ...(ownsExpShare(state) ? { expShareOwned: true } : {}) } : {}),
+    ...(apart || genRuleOn(ctx.battleRule) ? { eraGimmicks: genOption('eraGimmicks', ctx.battleRule, eraGimmicks, apart) } : {}),
     expRate: storyExpRate(expRate),
     ...(friendshipRate === 1 ? {} : { friendshipRate }), // engine/friendship.mjs - the last multiplier of every friendship rise
     ...(ruleValues(ctx).friendshipSv ? { friendshipSv: true } : {}),
@@ -1772,21 +2131,39 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
     ...(weather ? { weather } : {}), ...(terrain ? { terrain } : {}), // engine/field.mjs - the place's weather at battle start
     teraOrb: hasTeraOrb(state),
 
-    ...(ruleValues(ctx).keyStoneMega ? { keyStone: hasKeyStone(state) } : {}),
+    ...(ruleValues(ctx).keyStoneMega || rows ? { keyStone: hasKeyStone(state) } : {}),
 
     zRing: hasZRing(state),
 
     dynamaxBand: hasDynamaxBand(state),
-    dynamaxHere: dynamaxHere(battle, region),
+    dynamaxHere: here,
+
+    ...(rows ? { gimmicksOpen: open, myGimmicks: mine, ...(champions && mine.includes('mega') ? { megaFree: true } : {}) } : {}),
     writtenForms: true,
     ...(ctx.formGen ? { formGen: ctx.formGen } : {}),
+
+    ...(ctx.battleRule != null ? { battleRule: ctx.battleRule } : {}),
+
+    abilityEra: abilityEraOf(ctx),
 
     dynamaxShown: dynamaxLevelShown(state, region),
     ...(gimmicks.foeGimmick ? { foeGimmick: gimmicks.foeGimmick } : {}), // the foes' gimmick by region (ai/index.js gimmickRules) - none: as before
     biome: place,
-    ...(battle.double ? { double: true } : {}), ...(partner ? { partner } : {}), ...(foePartner ? { foePartner } : {}), // double / tag battle (engine/core.mjs)
+    ...(battle.double ? { double: true } : {}), ...(partner ? { partner } : {}), ...(partners ? { partners } : {}), ...(foePartner ? { foePartner } : {}), // double / tag battle (engine/core.mjs)
   };
 }
+
+export function blockShape(battle, { formatid = null, mine = 2 } = {}) {
+  const members = team => (team ?? []).map(({ hpPercent }) => (hpPercent === undefined ? {} : { hpPercent }));
+  const side = group => ({ name: group.name, team: members(group.team) });
+  return battleShape({ formatid, double: !!battle?.double, p1: { team: Array.from({ length: mine }, () => ({})) }, p2: { team: members(battle?.team) },
+    ...(battle?.partner ? { partner: side(battle.partner) } : {}), ...(battle?.foePartner ? { foePartner: side(battle.foePartner) } : {}) }).kind;
+}
+
+/** A wild boss's perfect IVs (rank boss - the games' legendaries: three) */
+export const WILD_BOSS_PERFECT_IVS = 3;
+
+export const wildBoss = (battle, ctx) => !!battle.wild && !!battle.boss && !battle.raid && !!ruleValues(ctx).battleShape011;
 
 /** A wild Pokemon has its hidden ability one time in this many (2%) */
 export const WILD_HIDDEN_ABILITY_ODDS = 50;
@@ -1908,11 +2285,18 @@ export function maxHp(sim, set, formatid) {
   return formatRules(sim, formatid || DEFAULT_FORMAT).maxHp(set);
 }
 
+export const monMaxHp = (sim, mon, state, formatid = stateFormat(state)) => maxHp(sim, statSet(sim.Dex, mon, state), formatid);
+
+function effortHere(sim, format, ctx) {
+  const rules = formatRules(sim, format);
+  return rules.effort || (rules.champions && !!ruleValues(ctx).champPoints011);
+}
+
 /** HP percentage (0-100, rounded). Full = 100, fainted = 0 */
-export function hpPercentOf(sim, mon, formatid) {
+export function hpPercentOf(sim, mon, formatid, state = null) {
   if (mon.hp === null || mon.hp === undefined) return 100;
   if (mon.hp <= 0) return 0;
-  return Math.max(1, Math.min(100, Math.round(mon.hp / maxHp(sim, mon.set, formatid) * 100)));
+  return Math.max(1, Math.min(100, Math.round(mon.hp / maxHp(sim, statSet(sim.Dex, mon, state), formatid) * 100)));
 }
 
 /** HP percentage -> current HP (null = full). keepAlive: never 0 */
@@ -1932,7 +2316,88 @@ function shareOf(hp, was, max) {
   return Math.max(1, Math.min(max - 1, Math.round(hp * max / was)));
 }
 
-function keepOrigins(before, after, ctx) {
+const monsOf = (state, eggs) => {
+  const out = [];
+  const visit = mon => { if (!mon?.set) return; if (eggs || !isEgg(mon)) out.push(mon); visit(mon.fused); };
+  for (const mon of [...state?.party ?? [], ...state?.box ?? []]) visit(mon);
+  return out;
+};
+const presentMons = state => monsOf(state, false);
+
+function takeHiddenAbility(sim, mon) {
+  const abilities = sim.Dex.species.get(mon.set.species).abilities ?? {};
+
+  if (abilities.S && toID(abilities.S) === toID(mon.set.ability)) return;
+  if (abilities.H) { mon.set.ability = abilities.H; delete mon.abilitySlot; } else mon.abilitySlot = 'H';
+  delete mon.formAbility;
+  mon.tookHidden = true;
+}
+
+function crossMon(sim, mon, hidden, give) {
+  if (hidden && give && !mon.hadAbility && !mon.chosenAbility) takeHiddenAbility(sim, mon);
+  mon.hadAbility = true;
+}
+
+export const crossEra = (sim, state, ctx) => crossTo(sim, state, abilityEraOf(ctx), !!ruleValues(ctx).eraAbilities);
+
+function crossTo(sim, state, era, give) {
+  const had = state?.abilityEra;
+  if (era === null) {
+
+    if (had !== true) return state;
+    const next = clone(state);
+    for (const mon of presentMons(next)) crossMon(sim, mon, false, give);
+    delete next.abilityEra;
+    return next;
+  }
+  if (had === era) return state;
+  const next = clone(state);
+  if (had !== undefined) {
+    for (const mon of presentMons(next)) crossMon(sim, mon, era, give);
+  }
+  next.abilityEra = era;
+  return next;
+}
+
+export function abilityAs(dex, from, ability, slot, to) {
+  if (toID(from) === toID(to)) return { ability, slot: slot ?? null };
+  const target = dex.species.get(to), held = heldSlot(dex.species.get(from), ability, slot);
+  return { ability: target.abilities?.[held] ?? target.abilities?.['0'], slot: !target.abilities?.[held] && held !== '0' ? held : null };
+}
+
+const allMons = state => monsOf(state, true);
+
+const crossedEra = (from, to) => (to === null ? (from === true ? undefined : from) : to);
+
+function metNewcomers(before, after, ctx) {
+  const met = metGenAt(ctx);
+  const known = new Set([...before.party, ...before.box].map(mon => mon.uid));
+  const lacks = mon => !known.has(mon.uid) && !Number.isInteger(mon.metGen);
+  if (!Number.isInteger(met) || ![...after.party, ...after.box].some(lacks)) return after;
+  const next = clone(after);
+  for (const mon of [...next.party, ...next.box]) if (lacks(mon)) mon.metGen = met;
+  return next;
+}
+
+function joinedIn(sim, state, uids, from, to, give) {
+  const era = crossedEra(from, to);
+  const step = from === undefined || from === to || (to === null && from !== true) ? null : to ? 'hidden' : 'mark';
+  if (!step) return { state, era };
+  const next = clone(state);
+  for (const mon of presentMons(next)) if (uids.has(mon.uid)) crossMon(sim, mon, step === 'hidden', give);
+  return { state: next, era };
+}
+
+export const abilityRecord = state => Object.fromEntries(presentMons(state).map(mon => [mon.uid, [mon.set.ability, mon.abilitySlot ?? null, mon.set.species, mon.tookHidden ? 1 : 0, mon.chosenAbility ? 1 : 0]]));
+
+const endKnown = engine => !!engine && Object.hasOwn(engine, 'formGen') && Object.hasOwn(engine, 'abilityEra');
+
+const hasTargets = (state, action) => {
+  const here = new Set([...state?.party ?? [], ...state?.box ?? []].map(mon => mon.uid));
+  return (action?.ops ?? []).every(op => ['ref', 'a', 'b', 'with'].every(field => typeof op?.[field]?.uid !== 'string' || here.has(op[field].uid)));
+};
+
+function keepOrigins(before, after, ctx, { baseline = null, dex = null, carry = false, slots = false } = {}) {
   const had = new Map([...before.party, ...before.box].map(mon => [mon.uid, mon.metGen]));
   const met = metGenAt(ctx);
   for (const mon of [...after.party ?? [], ...after.box ?? []]) {
@@ -1940,19 +2405,51 @@ function keepOrigins(before, after, ctx) {
     const gen = had.has(mon.uid) ? had.get(mon.uid) : met;
     if (Number.isInteger(gen)) mon.metGen = gen;
   }
+  if (after.abilityEra === undefined && before.abilityEra !== undefined) after.abilityEra = before.abilityEra;
+  const marks = new Map(allMons(before).map(mon => [mon.uid, mon]));
+  const differs = (x, mon) => toID(x.ability) !== toID(mon.set.ability) || x.slot !== (mon.abilitySlot ?? null);
+  for (const mon of allMons(after)) {
+    const was = marks.get(mon.uid);
+    if (!was || isEgg(mon)) continue;
+    const base = Array.isArray(baseline?.[mon.uid]) ? baseline[mon.uid] : null;
+    const knows = !!dex && base?.length > 3, pokemon = !isEgg(was);
+
+    if (slots && !base && was.abilitySlot && !mon.abilitySlot && toID(was.set?.species) === toID(mon.set?.species) && toID(was.set?.ability) === toID(mon.set?.ability)) mon.abilitySlot = was.abilitySlot;
+    // own: the battle changed the ability itself (an ability op it held)
+    const own = knows && differs(abilityAs(dex, base[2] ?? mon.set.species, base[0], base[1], mon.set.species), mon);
+
+    const inherited = !own && (base?.length > 4 ? !!base[4] : true);
+    if (knows && inherited && mon.chosenAbility && !was.chosenAbility) delete mon.chosenAbility;
+    if (carry && knows && !own && !mon.chosenAbility && !!was.tookHidden !== !!base[3]) {
+      const now = abilityAs(dex, was.set.species, was.set.ability, was.abilitySlot, mon.set.species);
+      if (now.ability) {
+        mon.set.ability = now.ability;
+        if (now.slot && slots) mon.abilitySlot = now.slot; else delete mon.abilitySlot;
+      }
+
+      if (toID(was.set.species) === toID(mon.set.species)) { if (was.formAbility) mon.formAbility = was.formAbility; else delete mon.formAbility; }
+    }
+    if (knows) {
+      if (pokemon && was.tookHidden) mon.tookHidden = true; else delete mon.tookHidden;
+      if (pokemon && was.hadAbility) mon.hadAbility = true; else delete mon.hadAbility;
+    } else if (pokemon && was.hadAbility) mon.hadAbility = true; // (not tookHidden: the snapshot's ability may not be that Hidden Ability)
+    if (was.chosenAbility && (!dex || !differs(abilityAs(dex, was.set.species, was.set.ability, was.abilitySlot, mon.set.species), mon))) mon.chosenAbility = true;
+  }
   return after;
 }
 
-export function inRule(sim, state, rule = DEFAULT_RULE) {
-  if (ruleOf(state) === rule) return state;
+export function inRule(sim, state, rule = DEFAULT_RULE, auto = !!state?.autoPoints) {
+  const on = !!auto && rule === 'champions';
+  if (ruleOf(state) === rule && !!state.autoPoints === on) return state;
   const from = stateFormat(state), to = ruleFormat(rule);
-  const next = clone(state);
+  const next = clone(state), then = { autoPoints: on };
   for (const mon of [...next.party, ...next.box]) {
     if (isEgg(mon)) continue;
-    if (mon.hp) mon.hp = shareOf(mon.hp, maxHp(sim, mon.set, from), maxHp(sim, mon.set, to));
+    if (mon.hp) mon.hp = shareOf(mon.hp, maxHp(sim, statSet(sim.Dex, mon, state), from), maxHp(sim, statSet(sim.Dex, mon, then), to));
     for (const id of Object.keys(mon.pp ?? {})) if (mon.pp[id] >= maxPp(sim, id, ppUpsOf(mon, id), to)) delete mon.pp[id];
   }
   if (rule === DEFAULT_RULE) delete next.rule; else next.rule = rule;
+  if (on) next.autoPoints = true; else delete next.autoPoints;
   return next;
 }
 

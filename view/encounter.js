@@ -1,5 +1,5 @@
 // from pokerogue src/phases/encounter-phase.ts (doEncounter, doEncounterCommon) @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/phases/battle-phase.ts (hideEnemyTrainer) @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/phases/summon-phase.ts (preSummon's player ball throw) @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/field/trainer.ts (sprites, tint/untint, playAnim) @ 7d7da4a8 (AGPL-3.0-only)
@@ -9,7 +9,7 @@ import { tween, delay } from './lifetime.js';
 import { fieldAtlases, atlasJson, animFrames } from './field-atlases.js';
 import { PokemonSprite } from './sprites/pokemon.js';
 import { BattleInfo } from './ui/battle-info.js';
-import { checkPosition, teamOf, infoLayout } from './positions.js';
+import { checkPosition, teamOf, infoLayout, QUAD } from './positions.js';
 import { setColorMatrix, BLACK } from './color-matrix.js';
 import { parseRecolorKey, loadRecoloredAtlas } from './sprites/recolor.js';
 import { SHOWDOWN_TRAINER } from '../story/named.mjs';
@@ -19,6 +19,9 @@ export const DEFAULT_TRAINER = 'ace_trainer_m';
 export const PLAYER_TRAINERS = ['trainer_m_back', 'trainer_f_back'];
 
 const ENTER_DISTANCE = 300, TRAINER_STEP = 16;
+
+const ITEM_TRAINER = Object.freeze({ single: Object.freeze([44, 186]), double: Object.freeze([26, 186]), quad: Object.freeze([184, 150]) });
+export const itemTrainerSpot = double => ITEM_TRAINER[double === QUAD ? 'quad' : double ? 'double' : 'single'];
 
 const BLACK_SHADOW = Object.freeze({ enemy: Object.freeze({ x: -1, y: 1 }), player: Object.freeze({ x: 1, y: 1 }), alpha: 0x55 / 0xff });
 
@@ -37,7 +40,7 @@ export class BattleEncounter {
     this.scene = scene; this.diagnostics = [];
     this.enemyKey = DEFAULT_TRAINER; this.playerKey = PLAYER_TRAINERS[0]; this.enemyBlack = false; this.playerBlack = false;
     this.enemyKey2 = null; this.enemyBlack2 = false; // a second opposing trainer (drawn beside the first - makeEnemyTrainer)
-    this.enemyTrainer = null; this.playerTrainer = null;
+    this.enemyTrainer = null; this.playerTrainer = null; this.itemTrainer = null;
   }
 
   async preload({ enemyTrainer, enemyBlack = false, playerTrainer, playerBlack = false, enemyTrainer2, enemyBlack2 = false } = {}) {
@@ -227,6 +230,27 @@ export class BattleEncounter {
     const { container } = trainer;
     container.setPosition(container.x + ENTER_DISTANCE + TRAINER_STEP, container.y - TRAINER_STEP).setAlpha(0).setVisible(false);
     s.field.addAt(container, s.field.getIndex(s.biomeObjects[2]) + 1); // right above the enemy base (behind mons, as in encounter)
+  }
+
+  async itemTrainerIn() {
+    const s = this.scene;
+    s.requireReady();
+    await this.load(this.playerKey);
+    s.life.check();
+    this.itemTrainer?.container.destroy();
+    const [x, feet] = itemTrainerSpot(s.double);
+    const trainer = this.itemTrainer = this.makeFigure(this.playerKey, x - ENTER_DISTANCE, feet, this.playerBlack ? BLACK_SHADOW.player : null);
+    s.field.addAt(trainer.container, s.field.getIndex(s.biomeObjects[2]) + 1);
+    await tween(s, { targets: trainer.container, x, duration: 2000 });
+  }
+
+  /** ...and back out to the left the same way (none out: at once) */
+  async itemTrainerOut() {
+    const trainer = this.itemTrainer;
+    if (!trainer) return;
+    await tween(this.scene, { targets: trainer.container, x: `-=${ENTER_DISTANCE}`, duration: 2000 });
+    trainer.container.destroy();
+    if (this.itemTrainer === trainer) this.itemTrainer = null;
   }
 
   async throwFromPlayer() {

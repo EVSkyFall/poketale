@@ -50,12 +50,12 @@ function linkItems(events) {
   }
 }
 
-function linkZPower(events) {
+function linkPoweredMove(events) {
   events.forEach((e, i) => {
-    if (e.kind !== '-zpower') return;
+    if (e.kind !== '-zpower' && !(e.kind === '-start' && toID(e.args[1]) === 'dynamax')) return;
     const uid = actorOf(e);
     const move = events.slice(i + 1).find(m => m.kind === 'move' && actorOf(m) === uid);
-    if (move) e.zMove = move;
+    if (move) e.poweredMove = move;
   });
 }
 
@@ -151,7 +151,7 @@ function orderSegment(segment) {
 /** One turn chunk's events -> display order (no event is ever dropped) */
 export function arrange(events) {
   linkItems(events);
-  linkZPower(events);
+  linkPoweredMove(events);
   markSharedExp(events);
   markFaintEnd(events);
   const ordered = orderLevelUps(openingOrder(events));

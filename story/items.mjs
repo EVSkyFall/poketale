@@ -26,6 +26,9 @@ const keyForm = (name, ...pairs) => ({ name, kind: 'key', form: pairs.flat() });
 
 const fusion = (name, base, partners) => ({ name, kind: 'key', fuse: { base, partners } });
 const treasure = name => ({ name, kind: 'treasure' });
+
+export const REPELS = Object.freeze({ repel: 1, superrepel: 2, maxrepel: 3 });
+
 /** The Exp. Share's id (the engine has its own - engine/exp.mjs) */
 export const EXP_SHARE = 'expshare';
 

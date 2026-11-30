@@ -13,6 +13,8 @@ export const BAG_KINDS = ['-story-item', '-story-pp', '-story-ball', '-story-too
 const TOOL_START = { cheer: 'own.toolCheer', taunt: 'own.toolTaunt', distract: 'own.toolDistract' };
 const TOOL_END = { taunt: 'own.toolTauntEnd', distract: 'own.toolDistractEnd' };
 
+const TOOL_LINES = new Set(['-boost', '-unboost']);
+
 export function createBagSteps({ battle, view, names, ledger, bag, lang = DEFAULT_LANG, affix = nameWithAffix(lang) }) {
   const say = (key, values, options = {}) => view.message(bagText(key, values, lang), options);
 
@@ -20,7 +22,7 @@ export function createBagSteps({ battle, view, names, ledger, bag, lang = DEFAUL
   // Bag item an effect line comes from: a BAG_ITEMS name, or a food of this bag
   const sourceItem = from => BY_NAME.get(String(from)) ?? bag?.foodOf(from);
 
-  let using = null, captured = null;
+  let using = null, captured = null, trainerOut = false;
 
   async function present(event) {
     const { kind, args: a, kwArgs: kw } = event;
@@ -49,7 +51,13 @@ export function createBagSteps({ battle, view, names, ledger, bag, lang = DEFAUL
       using = null;
       const [ident, , item, label, tag] = a;
       const side = sideOf(ident), target = kw.trainer || affix(ledger.get(ident).name, side);
-      await say('own.usedItem', { pokemonName: target, itemName: bag ? itemName(item) : splitEmoji(label).rest });
+      // a held one (engine/bag.mjs fireHeld): its holder's line, no turn spent
+      if (kw.held) await say('own.heldTool', { pokemonName: ledger.get(kw.held)?.name ?? target, itemName: splitEmoji(label).rest });
+      else {
+
+        if (!trainerOut) { trainerOut = true; await view.itemTrainerIn?.(); }
+        await say('own.trainerUsedItem', { trainerName: battle.sides[0].name, itemName: bag ? itemName(item) : splitEmoji(label).rest });
+      }
       if (kw.fail) await say('own.itemNoEffect');
       else if (TOOL_START[tag]) await say(TOOL_START[tag], { pokemonNameWithAffix: target });
       return;
@@ -119,6 +127,12 @@ export function createBagSteps({ battle, view, names, ledger, bag, lang = DEFAUL
 
   return {
     present,
+
+    async settle({ kind }) {
+      if (!trainerOut || kind === '-story-tool' || TOOL_LINES.has(kind)) return;
+      trainerOut = false;
+      await view.itemTrainerOut?.();
+    },
 
     usesBagItem: ({ kind, kwArgs: kw }) => (kind === '-heal' || kind === '-curestatus') && sourceItem(kw.from) !== undefined,
 

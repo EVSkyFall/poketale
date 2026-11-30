@@ -1,5 +1,5 @@
 import breeding from '../data/breeding.json' with { type: 'json' };
-import { completeSet, learnsetOf, MAX_IV, MAX_MOVES, SHINY_ODDS, STATS, toID } from './mon.mjs';
+import { completeSet, learnsetOf, MAX_IV, MAX_MOVES, SHINY_ODDS, STATS, toID, abilitySlotOf } from './mon.mjs';
 import { REGIONAL_FORMES } from './evolution.mjs';
 
 export const EGG_CHANCE = Object.freeze({ sameSpecies: [70, 50], otherSpecies: [50, 20], ditto: [50, 20] });
@@ -119,7 +119,8 @@ function inheritNature(a, b, rng) {
 
 function inheritAbility(dex, line, species, rng) {
 	const from = dex.species.get(line.set.species);
-	const slot = Object.keys(from.abilities).find(k => toID(from.abilities[k]) === toID(line.set.ability)) ?? '0';
+
+	const slot = abilitySlotOf(from, line.set.ability, line.abilitySlot) ?? '0';
 	const normal = ['0', '1'].filter(k => species.abilities[k]);
 	if (slot === 'H' && species.abilities.H && rng.random(100) < HIDDEN_ABILITY_PERCENT) return species.abilities.H;
 	if (slot === 'H') return species.abilities[normal[rng.random(normal.length)]];

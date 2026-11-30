@@ -1,6 +1,5 @@
 import { createNamer, STATUS_EN, nicknamed, sceneLines, trainerName, secondName, partnerName, battleKind } from './ai-names.mjs';
 import { collidingPositions } from './blocks.mjs';
-import { ITEM_EFFECTS_READY } from './item-effects.mjs';
 import { genHas, ruleGen } from '../engine/generation.mjs';
 
 // Why the battle could not take a command (director/plan.js reasons) - after "But it failed!"
@@ -47,12 +46,22 @@ const myMoves = (mon, n) => mon.moves.map(m => `${n.moves(m.id)} (${m.pp}/${m.ma
 const foeMoves = (mon, n) => mon.moves.map(m => n.moves(m.id)).join(', ');
 const POSITION_WORDS = ['left', 'right'];
 
+const foeSeen = result => {
+  const looks = new Map((Array.isArray(result?.disguised) ? result.disguised : []).filter(d => d?.uid != null && d.look?.species).map(d => [d.uid, d.look]));
+  if (!looks.size) return mon => mon;
+  return mon => {
+    const look = mon && looks.get(mon.uid);
+    return look ? { ...mon, species: look.species, name: look.name || look.species, level: look.level ?? mon.level, moves: (look.moves ?? []).map(id => ({ id })) } : mon;
+  };
+};
+
 export function battleStatusLines(result, n, battle = null) {
   const [mine, theirs] = ['p1', 'p2'].map(id => result?.sides?.find(side => side.id === id));
   if (!mine || !theirs) return [];
+  const seen = foeSeen(result);
   if (battleKind(result) === 'single') {
     const out = [];
-    const me = mine.team.find(m => m.active), foe = theirs.team.find(m => m.active);
+    const me = mine.team.find(m => m.active), foe = seen(theirs.team.find(m => m.active));
     if (me) out.push(`[{{user}}'s Pokémon: ${monText(me, n)} | ${myMoves(me, n)}]`);
     if (foe) out.push(`[Opponent's Pokémon: ${monText(foe, n)} | ${foeMoves(foe, n)}]`);
     return out;
@@ -71,8 +80,8 @@ export function battleStatusLines(result, n, battle = null) {
       { team: result.partner, line: (pos, mon) => `[${partnerName(battle)}'s Pokémon${pos}: ${monText(mon, n)}]` },
     ]),
     ...half([
-      { team: theirs.team, line: (pos, mon) => `[Opponent's Pokémon${pos}${trainers[0]}: ${monText(mon, n)} | ${foeMoves(mon, n)}]` },
-      { team: result.foePartner, line: (pos, mon) => `[Opponent's Pokémon${pos}${trainers[1]}: ${monText(mon, n)} | ${foeMoves(mon, n)}]` },
+      { team: theirs.team.map(seen), line: (pos, mon) => `[Opponent's Pokémon${pos}${trainers[0]}: ${monText(mon, n)} | ${foeMoves(mon, n)}]` },
+      { team: result.foePartner?.map(seen), line: (pos, mon) => `[Opponent's Pokémon${pos}${trainers[1]}: ${monText(mon, n)} | ${foeMoves(mon, n)}]` },
     ]),
   ];
 }
@@ -81,37 +90,57 @@ export const answeredLine = played => (played
   ? 'The command in this message has already been handled above, so no <pkb-act> block is needed. Narrate the battle up to its result and no further.'
   : 'The command in this message is played out separately, so no <pkb-act> block is needed. Narrate the battle up to the command being given and no further.');
 
-export const STORY_ITEM_RULE = 'Story items in the bag can be used in battle with "item <its emoji and name as in the bag> on <Pokémon>": food on any of {{user}}\'s Pokémon; cheer on the Pokémon it is for; taunt or distract on the opponent it is for, in trainer battles only, once per battle.';
+export const STORY_ITEM_RULE = 'Story items in the bag can be used in battle with "item <its emoji and name as in the bag> on <target>": food on any of {{user}}\'s Pokémon, cheer on the Pokémon it is for, taunt or distract on the character it is for. Each can be used once per battle.';
 
 export const STORY_FOOD_RULE = 'Story items in the bag can be used in battle with "item <its emoji and name as in the bag> on <Pokémon>": food on any of {{user}}\'s Pokémon.';
 
 const storyItemRule = tools => (tools ? STORY_ITEM_RULE : STORY_FOOD_RULE);
 
-const ITEM_RULE_LINE = ITEM_EFFECTS_READY ? `\n  ${STORY_ITEM_RULE}` : '';
-const auxItemLine = tools => (ITEM_EFFECTS_READY ? `${storyItemRule(tools)}\n` : '');
+const ITEM_RULE_LINE = `\n  ${STORY_ITEM_RULE}`;
+const auxItemLine = tools => `${storyItemRule(tools)}\n`;
 
 const SINGLE_ACTIONS = 'a move by its official English name from the [{{user}}\'s Pokémon] line, "switch <Pokémon>", "item <item>" or "run"';
 
-const GIMMICK_LINES = Object.freeze({
+export const genLineRows = gen => `- Battles in this story follow Generation ${gen} rules, so Battle Blocks use only the Pokémon, moves and items that had appeared by Generation ${gen}.`;
+
+const GIMMICK_PARTS = Object.freeze({ tera: ['Terastallize', 'tera'], mega: ['Mega Evolve', 'mega'], z: ['use a Z-Move', 'z'], ultra: ['Ultra Burst', 'ultra'],
+  dynamax: ['Dynamax', 'dynamax'] });
+
+const EXAMPLE_FIRST = Object.freeze(['tera', 'z']);
+
+const GIMMICK_ORDER = Object.freeze(['tera', 'mega', 'z', 'ultra', 'dynamax']);
+
+export const MAINLINE_GIMMICKS = GIMMICK_ORDER;
+
+const orList = words => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} or ${words.at(-1)}`);
+
+export function gimmickLine(gimmicks) {
+  const list = GIMMICK_ORDER.filter(g => gimmicks.includes(g));
+  if (!list.length) return null;
+  const example = EXAMPLE_FIRST.find(g => list.includes(g)) ?? list[0];
+  return `To ${orList(list.map(g => GIMMICK_PARTS[g][0]))}, write ${orList(list.map(g => GIMMICK_PARTS[g][1]))} after the move (e.g. player Thunderbolt ${example}).`;
+}
+
+export const CONFIRMED_GIMMICK_LINES = Object.freeze({
   'tera,mega,z,ultra,dynamax': 'To Terastallize, Mega Evolve, use a Z-Move, Ultra Burst or Dynamax, write tera, mega, z, ultra or dynamax after the move (e.g. player Thunderbolt tera).',
   mega: 'To Mega Evolve, write mega after the move (e.g. player Thunderbolt mega).',
   'mega,z,ultra': 'To Mega Evolve, use a Z-Move or Ultra Burst, write mega, z or ultra after the move (e.g. player Thunderbolt z).',
   dynamax: 'To Dynamax, write dynamax after the move (e.g. player Thunderbolt dynamax).',
   tera: 'To Terastallize, write tera after the move (e.g. player Thunderbolt tera).',
-  '': null,
 });
-const GIMMICK_ORDER = Object.freeze(['tera', 'mega', 'z', 'ultra', 'dynamax']);
 
-export const MAINLINE_GIMMICKS = GIMMICK_ORDER;
-
-export function gimmickLine(gimmicks) {
-  const key = GIMMICK_ORDER.filter(g => gimmicks.includes(g)).join(',');
-  if (!Object.hasOwn(GIMMICK_LINES, key)) throw new Error(`No confirmed gimmick line for ${key}`);
-  return GIMMICK_LINES[key];
-}
+export const CONFIRMED_GIMMICK_LINES_011 = Object.freeze({
+  'z,ultra': 'To use a Z-Move or Ultra Burst, write z or ultra after the move (e.g. player Thunderbolt z).',
+  'tera,mega,z,ultra': 'To Terastallize, Mega Evolve, use a Z-Move or Ultra Burst, write tera, mega, z or ultra after the move (e.g. player Thunderbolt tera).',
+  'tera,dynamax': 'To Terastallize or Dynamax, write tera or dynamax after the move (e.g. player Thunderbolt tera).',
+});
+for (const [key, line] of Object.entries({ ...CONFIRMED_GIMMICK_LINES, ...CONFIRMED_GIMMICK_LINES_011 })) if (gimmickLine(key.split(',')) !== line) throw new Error(`gimmickLine: the confirmed line for ${key} changed`);
 
 const ENGINE_LACKS = Object.freeze({ champions: Object.freeze(['tera']) });
+
 export const battleGimmicks = spec => {
+  const rows = spec?.myGimmicks;
+  if (Array.isArray(rows)) return GIMMICK_ORDER.filter(g => rows.includes(g));
   const rule = ruleGen(spec);
   return GIMMICK_ORDER.filter(g => genHas(rule, g) && !ENGINE_LACKS[rule]?.includes(g));
 };
@@ -146,7 +175,7 @@ export const actRules = (status, { tools = true, gimmicks = MAINLINE_GIMMICKS } 
   const rules = { single: ACT_RULES, double: DOUBLE_ACT_RULES, tag: `${DOUBLE_ACT_RULES}\n${PARTNER_RULE}` }[battleKind(status)];
   const line = gimmickLine(gimmicks);
   const own = rules.replace(`\n${MAINLINE_LINE}`, () => (line ? `\n  ${line}` : ''));
-  return ITEM_EFFECTS_READY ? own.replace(STORY_ITEM_RULE, storyItemRule(tools)) : own;
+  return own.replace(STORY_ITEM_RULE, storyItemRule(tools));
 };
 
 export function auxRequest({ status, recent, input, double = false, tools = true, gimmicks = MAINLINE_GIMMICKS }) {

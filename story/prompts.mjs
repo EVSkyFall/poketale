@@ -1,9 +1,9 @@
 import { createNamer, trainerName, secondName, partnerName, stageTrainer, ownLabel } from './ai-names.mjs';
 import { outcomeOf } from './outcome.mjs';
 import { STATS } from '../engine/mon.mjs';
-import { keyLines, summaryLine, endFacts, turnSpan } from './narrate.mjs';
+import { keyLines, summaryLine, endFacts, turnSpan, endReveals, maskNotes } from './narrate.mjs';
 import { customText } from './custom-items.mjs';
-import { OUTSIDE_ITEMS } from './items.mjs';
+import { OUTSIDE_ITEMS, REPELS } from './items.mjs';
 
 export const OUTCOME_EN = { win: 'Win', lose: 'Loss', forfeit: 'Forfeit (loss)', run: 'Ran away', capture: 'Caught', stop: 'Stopped' };
 
@@ -31,12 +31,21 @@ export const BACK_TO_BACK = {
 
 // -- Result line -----------------------------------------
 
-export function resultLine({ outcome, battle, kind, caught = null, evolutions = [], stages = null, prize = null, lang = 'ko', en = null }) {
+export const RAID_FIELD = ({ stars, gigantamax }) => `Max Raid: ${stars}★${gigantamax ? ' (Gigantamax)' : ''}`;
+export const raidOpponent = (battle, namer) => (battle?.team ?? []).slice(0, 1).map(mon => `${namer.species(mon.species)}${mon.level ? ` Lv${mon.level}` : ''}`).join('');
+export const RAID_PARTNERS_FIELD = battle => {
+  const names = (battle?.partners?.length > 1 ? battle.partners : battle?.partner ? [battle.partner] : []).filter(p => p?.team?.length).map(p => p.name).filter(Boolean);
+  return names.length ? [`Partners: ${names.join(', ')}`] : [];
+};
+
+export function resultLine({ outcome, battle, kind, caught = null, evolutions = [], stages = null, prize = null, lang = 'ko', en = null, raid = null, money = null }) {
   const namer = createNamer({ lang, en });
-  const parts = [`Opponent: ${opponentText(battle, namer)}`, ...partnerField(battle, kind), ...(stages ? [BACK_TO_BACK.resultField(battle, stages)] : []),
+  const parts = [`Opponent: ${raid ? raidOpponent(battle, namer) : opponentText(battle, namer)}`, ...(raid ? [RAID_FIELD(raid), ...RAID_PARTNERS_FIELD(battle)] : []),
+    ...(raid ? [] : partnerField(battle, kind)), ...(stages ? [BACK_TO_BACK.resultField(battle, stages)] : []),
     `Outcome: ${outcomeText(outcome)}`];
 
-  if (prize && outcome === 'win' && !battle?.wild) parts.push(`Prize Money: doubled by ${namer.items(prize)}`);
+  if (money) parts.push(money);
+  else if (prize && outcome === 'win' && !battle?.wild) parts.push(`Prize Money: doubled by ${namer.items(prize)}`);
   if (caught?.species) parts.push(`Caught: ${namer.species(caught.species)} → ${caught.storage ? 'Storage' : 'Party'}`);
   const evolved = (evolutions ?? []).filter(e => e?.evolved === true);
   if (evolved.length) parts.push(`Evolved: ${evolved.map(e => `${namer.species(e.from)} → ${namer.species(e.to)}`).join(', ')}`);
@@ -68,7 +77,7 @@ export function storyOoc(format, { battle, own = null, result = null, ended = fa
   const sides = { theirs: stageTrainer(battle, stage), wild: !!battle?.wild, partner: battle?.partner ? partnerName(battle) : null,
     second: battle?.foePartner && stage === 1 ? secondName(battle) : null };
   if (format === 'result') {
-    const facts = endFacts(whole ?? read, namer, { evolutions: result?.evolutions ?? [], sides });
+    const facts = endFacts(whole ?? read, namer, { evolutions: result?.evolutions ?? [], sides, ended: true });
     return `(OOC: ${[resultHead(opponent, outcomeOf(result)), ...(facts ? [facts] : [])].join('\n')})`;
   }
   const summary = format === 'summary';
@@ -89,8 +98,10 @@ export function storyOoc(format, { battle, own = null, result = null, ended = fa
     const narrate = first ? `Narrate ${what}${below} as story` : `${resume}: narrate ${what}${below}`;
     head = `The battle against ${opponent} is still going on. ${narrate}${facts}`;
   }
-  const body = summary ? summaryLine(read, namer, { evolutions: ended ? result?.evolutions : [], sides })
-    : format === 'log' ? (screen ?? []).join('\n') : keyLines(read, namer, sides, { battle, own }).join('\n');
+
+  const body = summary ? summaryLine(read, namer, { evolutions: ended ? result?.evolutions : [], sides, ended })
+    : format === 'log' ? [...((screen ?? []).length ? maskNotes(read, namer, sides) : []), ...(screen ?? []), ...(ended ? endReveals(read, namer, sides) : [])].join('\n')
+      : [...keyLines(read, namer, sides, { battle, own }), ...(ended ? [endReveals(read, namer, sides).join(' ')].filter(Boolean) : [])].join('\n');
   if (!body) return `(OOC: ${head})`;
   const told = stage > 1 && first ? [BACK_TO_BACK.oocLine(battle)] : [];
   return `(OOC: ${[head, ...told, body].join('\n')})`;
@@ -99,7 +110,6 @@ export function storyOoc(format, { battle, own = null, result = null, ended = fa
 export const USER = '{{user}}';
 
 const STAT_EN = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
-
 const STAT_FULL = { hp: 'HP', atk: 'Attack', def: 'Defense', spa: 'Sp. Atk', spd: 'Sp. Def', spe: 'Speed' };
 const signed = n => `${n > 0 ? '+' : ''}${n}`;
 const EV_RESET = 'its base stats were reset';
@@ -133,6 +143,71 @@ export function fishGroups(events) {
     if (line) line.count += e.delta; else group.items.push({ item: e.item, count: e.delta });
   }
   return out;
+}
+
+const ZONE_LOG = Object.freeze({
+  // the head: land, surf, a field pick-up alone
+  land: terrain => `Off-screen, ${USER} looked around ${terrain ? `the ${terrain} ` : ''}nearby`,
+  surf: terrain => `Off-screen, ${USER} surfed around ${terrain ? `the ${terrain} ` : ''}nearby`,
+  pickedOnly: (items, terrain) => `Off-screen, ${USER} picked up ${items}${terrain ? ` in the ${terrain}` : ''} nearby`,
+  met: n => `met ${n} wild Pokémon`,
+  caught: mons => `caught ${mons}`,
+  beat: n => `defeated ${n}`,
+  ran: n => `ran from ${n}`,
+  lost: n => `lost to ${n}`,
+  picked: items => `picked up ${items}`,
+  repel: item => `${USER} used ${item}: wild Pokémon stay away for a while`,
+});
+
+const terrainWord = terrain => (typeof terrain === 'string' && terrain ? terrain.replaceAll('_', ' ') : '');
+
+const LOST = new Set(['lose', 'forfeit']);
+const countedItems = (ids, namer) => {
+  const counts = new Map();
+  for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+  return andList([...counts].map(([id, n]) => `${namer.items(id)}${n > 1 ? ` ×${n}` : ''}`));
+};
+
+export function zoneLogLine({ terrain = '', tries, surf = false, results = [], told = [], picked = [] }, namer) {
+  const L = ZONE_LOG, word = terrainWord(terrain);
+  const out = new Set(told);
+  const left = results.filter(r => !out.has(r));
+  const mon = r => `${namer.species(r.species)} Lv${r.level}`;
+  const battles = left.filter(r => r.got === 'battle' && r.outcome && r.outcome !== 'cancelled');
+  const count = test => battles.filter(test).length;
+  const caught = battles.filter(r => r.outcome === 'capture');
+  const beat = count(r => r.outcome === 'win'), ran = count(r => r.outcome === 'run'), lost = count(r => LOST.has(r.outcome));
+  const detail = [caught.length && L.caught(andList(caught.map(mon))), beat && L.beat(beat), ran && L.ran(ran), lost && L.lost(lost)].filter(Boolean);
+  const pick = picked.length ? countedItems(picked, namer) : '';
+  if (!tries) return pick ? L.pickedOnly(pick, word) : null;
+  if (tries - told.length <= 0 && !pick) return null;
+  const said = [battles.length && `${L.met(battles.length)}${detail.length ? `, ${andList(detail)}` : ''}`, pick && L.picked(pick)].filter(Boolean);
+  const head = surf ? L.surf(word) : L.land(word);
+  return said.length ? `${head}: ${said.join('; ')}` : head;
+}
+
+export function zoneGroups(events) {
+  const groups = new Map(), out = [];
+  for (const e of events ?? []) {
+    if (e?.kind === 'item' && e.zone && e.delta > 0) continue;
+    if (e?.kind !== 'zone') { out.push(e); continue; }
+    if (e.got === 'den' || e.got === 'denwish') continue;
+    const key = e.key ?? e.at;
+    let group = groups.get(key);
+    if (!group) { group = { kind: 'zoned', place: e.place ?? '', terrain: e.terrain ?? '', tries: 0, results: [], tells: new Map(), picked: [] }; groups.set(key, group); out.push(group); }
+    if (!group.terrain && e.terrain) group.terrain = e.terrain;
+    if (e.got === 'tell') { group.tells.set(e.n, e.on !== false); continue; }
+    if (e.got === 'pick') { if (!group.place && e.place) group.place = e.place; if (e.item) group.picked.push(e.item); continue; } // the field's item: not a try
+    if (!group.place && e.place) group.place = e.place;
+    group.tries++;
+    if (e.surf) group.surf = true;
+    if (e.got !== 'none') group.results.push(e);
+  }
+  for (const group of groups.values()) {
+    group.told = group.results.filter(r => r.told ?? group.tells.get(r.n) ?? false);
+    delete group.tells;
+  }
+  return out.filter(e => e?.kind !== 'zoned' || e.tries > 0 || e.picked.length > 0);
 }
 
 export const EVOLVE_LOCK_LOG = ({ mon, locked }) => (locked ? `${USER} chose to keep ${mon} from evolving` : `${USER} chose to let ${mon} evolve again`);
@@ -169,7 +244,7 @@ export function logLine(event, namer = createNamer({ lang: 'en' }), money = null
     if (e.kind === 'evolve') return `evolved into ${namer.species(e.species)}`;
     if (e.kind === 'teach') return `learned ${namer.moves(e.move)}`;
     // Out-of-battle items
-    if (e.kind === 'evs') return e.to === e.from ? '' : `its base ${STAT_FULL[e.stat] ?? e.stat} ${e.to > e.from ? 'rose' : 'fell'}`; // no effect: the item name only
+    if (e.kind === 'evs') return e.hidden || e.to === e.from ? '' : `its base ${STAT_FULL[e.stat] ?? e.stat} ${e.to > e.from ? 'rose' : 'fell'}`; // no effect: the item name only
     if (e.kind === 'exp') return `+${e.amount} EXP${e.to > e.from ? `, Lv${e.from} → ${e.to}` : ''}`;
     if (e.kind === 'ability') return `ability ${namer.abilities(e.from)} → ${namer.abilities(e.to)}`;
     if (e.kind === 'nature') return `stats now grow as ${e.nature} nature`;
@@ -186,6 +261,7 @@ export function logLine(event, namer = createNamer({ lang: 'en' }), money = null
   switch (event?.kind) {
     case 'use': {
       const item = namer.items(event.item);
+      if (REPELS[event.item]) return ZONE_LOG.repel(item);
       const who = event.who ? ` on ${monEn(event.who)}` : '';
 
       const effects = OUTSIDE_ITEMS[event.item]?.evReset && (event.effects ?? []).some(e => e.kind === 'evs' && e.to !== e.from)
@@ -206,6 +282,7 @@ export function logLine(event, namer = createNamer({ lang: 'en' }), money = null
     case 'withdraw': return event.revived ? REVIVED_LOG(monEn(event.who)) : `${USER} moved ${monEn(event.who)} to the party`;
     case 'release': return `${USER} released ${monEn(event.who)}`;
     case 'evolvelock': return EVOLVE_LOCK_LOG({ mon: monEn(event.who), locked: event.locked === true }); // pkbLog tells only what changed (lockGroups)
+    case 'points': return null;
     case 'nickname': return `${USER} nicknamed ${event.who?.species ? namer.species(event.who.species) : monEn(event.who)} "${event.name}"`;
     case 'teach': {
       const who = monEn(event.who), move = namer.moves(event.move);
@@ -234,6 +311,7 @@ export function logLine(event, namer = createNamer({ lang: 'en' }), money = null
     // the message's catches gathered (fishGroups - FISH_LOG)
     case 'fished': return fishLog ? fishLog({ items: event.items.map(i => ({ name: namer.items(i.item), count: i.count })) }) : null;
     case 'shop': return SHOP_LOG.shop(event, id => namer.items(id), money);
+    case 'zoned': return zoneLogLine(event, namer);
     case 'add': return `${USER} got ${namer.species(event.who?.species)} Lv${event.level}${event.box ? ', sent to storage' : ''}`;
 
     case 'rest': return `${USER}'s party took a short rest and regained half of their max HP and PP`;
@@ -245,11 +323,18 @@ export function pkbLog(events, { lang = 'ko', en = null, money = null, fishLog =
   const namer = createNamer({ lang, en });
   let balance = Number.isFinite(money) ? money : null;
 
-  const parts = lockGroups(fishLog ? fishGroups(events) : events ?? []).map(e => {
+  const parts = lockGroups(zoneGroups(fishLog ? fishGroups(events) : events ?? [])).map(e => {
     if (e?.kind !== 'shop' || balance === null) return logLine(e, namer, null, fishLog);
     balance += (e.got ?? 0) - (e.spent ?? 0);
     return logLine(e, namer, balance >= 0 ? balance : null);
   }).filter(Boolean);
   if (!parts.length) return '';
   return `<pkb-log>${parts.join('. ')}.</pkb-log>`;
+}
+
+export function zoneAfterLog({ tries = [], late = [] } = {}, { lang = 'ko', en = null } = {}) {
+  const namer = createNamer({ lang, en });
+  const ended = late.filter(r => r.outcome && r.outcome !== 'cancelled').map(r => ({ ...r, kind: 'zone', got: 'battle' }));
+  const parts = zoneGroups([...tries, ...ended]).filter(e => e?.kind === 'zoned' && e.tries > 0).map(g => zoneLogLine(g, namer)).filter(Boolean);
+  return parts.length ? `<pkb-log>${parts.join('. ')}.</pkb-log>` : '';
 }

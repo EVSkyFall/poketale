@@ -9,13 +9,23 @@ export const MACHINE_STANDARDS = Object.freeze({
   xy: Object.freeze({ vg: '15', versionGroup: 'x-y', gen: 6, regions: Object.freeze(['kalos']) }),
   oras: Object.freeze({ vg: '16', versionGroup: 'omega-ruby-alpha-sapphire', gen: 6, regions: Object.freeze(['hoenn']), remake: 'rs' }),
   sm: Object.freeze({ vg: '17', versionGroup: 'sun-moon', gen: 7, regions: Object.freeze(['alola']) }),
+
+  lgpe: Object.freeze({ vg: '19', versionGroup: 'lets-go-pikachu-lets-go-eevee', gen: 7, regions: Object.freeze(['kanto']), remake: 'rb',
+    rule: 'discOrigin011', source: 'pokeapi-machines', learnset: 'gen7letsgo' }),
   swsh: Object.freeze({ vg: '20', versionGroup: 'sword-shield', gen: 8, regions: Object.freeze(['galar']) }),
+  bdsp: Object.freeze({ vg: '23', versionGroup: 'brilliant-diamond-shining-pearl', gen: 8, regions: Object.freeze(['sinnoh']), remake: 'dp',
+    rule: 'discOrigin011', source: 'pokeapi-machines', learnset: 'gen8bdsp', reusable: false }),
   sv: Object.freeze({ vg: '25', versionGroup: 'scarlet-violet', gen: 9, regions: Object.freeze(['paldea', 'kitakami']) }),
+  za: Object.freeze({ vg: '30', versionGroup: 'legends-za', gen: 9, regions: Object.freeze(['kalos']),
+    rule: 'discOrigin011', source: 'pokeapi-machines', learnset: 'gen9legends', reusable: true, digits: 3 }),
 });
 export const STANDARD_IDS = Object.freeze(Object.keys(MACHINE_STANDARDS));
 
 export const DEFAULT_STANDARD = 'sv';
 /** The standard of the TRs (the only one that has them) */
+
+export const discDigits = std => (std === DEFAULT_STANDARD ? 3 : MACHINE_STANDARDS[std]?.digits ?? 2);
+
 export const TR_STANDARD = 'swsh';
 export const MACHINE_KINDS = Object.freeze(['tm', 'hm', 'tr']);
 
@@ -45,7 +55,8 @@ export function machineUsedUp(id) {
   const m = parseMachineId(id);
   if (!m || m.kind === 'hm') return false;
   if (m.kind === 'tr') return true;
-  const { gen } = MACHINE_STANDARDS[m.std];
+  const { gen, reusable } = MACHINE_STANDARDS[m.std];
+  if (typeof reusable === 'boolean') return !reusable;
   return gen < REUSABLE_TM_GENS.from || gen > REUSABLE_TM_GENS.to;
 }
 
@@ -53,17 +64,21 @@ export function learnGens(kind, std) {
   const { gen } = MACHINE_STANDARDS[std];
   return kind === 'tr' ? Array.from({ length: 10 - gen }, (_, i) => gen + i) : [gen];
 }
-export const learnKey = (kind, std) => learnGens(kind, std).join('-');
+
+export const learnKey = (kind, std) => (MACHINE_STANDARDS[std].learnset ? std : learnGens(kind, std).join('-'));
+
+export const readsStandard = (reading, std) => { const rule = MACHINE_STANDARDS[std]?.rule; return !rule || reading?.[rule] === true; };
+const EVERY_GAME = Object.freeze({ discOrigin011: true });
 
 export const ANIME_STANDARDS = Object.freeze({ journeys: 'swsh', horizons: 'sv' });
 const animeStandard = world => (world?.anime && Object.hasOwn(ANIME_STANDARDS, world.anime) ? ANIME_STANDARDS[world.anime] : null);
 
-export const regionGames = region => STANDARD_IDS.filter(std => MACHINE_STANDARDS[std].regions.includes(region));
+export const regionGames = (region, reading = null) => STANDARD_IDS.filter(std => MACHINE_STANDARDS[std].regions.includes(region) && readsStandard(reading, std));
 
-export function regionStandard(region, world) {
+export function regionStandard(region, world, reading = null) {
   const anime = animeStandard(world);
   if (anime) return anime;
-  const games = regionGames(region);
+  const games = regionGames(region, reading);
   if (!games.length) return null;
   const gen = worldGen(world);
   return (gen ? games.filter(std => MACHINE_STANDARDS[std].gen <= gen).at(-1) : null) ?? games[0];
@@ -71,22 +86,35 @@ export function regionStandard(region, world) {
 
 const worldGen = world => (Number.isInteger(world?.gen) ? world.gen : null);
 
+export const CHAMPIONS_GAME_GEN = 9;
+
+export function originStandard(region, world) {
+  const anime = animeStandard(world);
+  if (anime) return anime;
+  const games = regionGames(region, EVERY_GAME);
+  if (!games.length) return null;
+  const gen = worldGen(world) ?? (world?.champions === true ? CHAMPIONS_GAME_GEN : null);
+  return (gen ? games.filter(std => MACHINE_STANDARDS[std].gen === gen).at(-1) : null) ?? games[0];
+}
+
+export const homeStandard = (reading, region, world) => (reading?.discOrigin011 === true ? originStandard(region, world) : regionStandard(region, world));
+
 export function withMachineStandard(reading, region, world) {
   if (reading?.regionMachines === false) return { ...reading, machineStd: DEFAULT_STANDARD, machineRegion: null };
   const gen = worldGen(world);
-  return { ...reading, machineStd: regionStandard(region, world) ?? DEFAULT_STANDARD, machineRegion: animeStandard(world) ? null : region ?? null,
+  return { ...reading, machineStd: homeStandard(reading, region, world) ?? DEFAULT_STANDARD, machineRegion: animeStandard(world) ? null : region ?? null,
     ...(gen ? { machineGen: gen } : {}) };
 }
 
-export function nearestStandards(std) {
+export function nearestStandards(std, reading = null) {
   const gen = MACHINE_STANDARDS[std]?.gen ?? MACHINE_STANDARDS[DEFAULT_STANDARD].gen;
   const distance = s => (s === std ? -1 : Math.abs(MACHINE_STANDARDS[s].gen - gen));
-  return [...STANDARD_IDS].sort((a, b) => distance(a) - distance(b) || MACHINE_STANDARDS[b].gen - MACHINE_STANDARDS[a].gen);
+  return STANDARD_IDS.filter(s => s === std || readsStandard(reading, s)).sort((a, b) => distance(a) - distance(b) || MACHINE_STANDARDS[b].gen - MACHINE_STANDARDS[a].gen);
 }
 
-export function lookupStandards(std, region = null, gen = null) {
-  const near = nearestStandards(std);
-  const home = new Set(regionGames(region));
+export function lookupStandards(std, region = null, gen = null, reading = null) {
+  const near = nearestStandards(std, reading);
+  const home = new Set(regionGames(region, reading));
   const order = [...near.filter(s => s === std || home.has(s)), ...near.filter(s => s !== std && !home.has(s))];
   if (!Number.isInteger(gen)) return order;
   const out = s => s !== std && MACHINE_STANDARDS[s].gen > gen;
@@ -98,7 +126,7 @@ export const LATEST_GEN = MACHINE_STANDARDS[DEFAULT_STANDARD].gen;
 
 export const genOrder = from => [from, ...Array.from({ length: from - 1 }, (_, i) => from - 1 - i), ...Array.from({ length: LATEST_GEN - from }, (_, i) => from + 1 + i)];
 
-export const standardsByGen = from => genOrder(from).flatMap(g => STANDARD_IDS.filter(s => MACHINE_STANDARDS[s].gen === g));
+export const standardsByGen = (from, reading = null) => genOrder(from).flatMap(g => STANDARD_IDS.filter(s => MACHINE_STANDARDS[s].gen === g && readsStandard(reading, s)));
 
 export const unknownRegionFrom = gen => gen ?? LATEST_GEN;
 

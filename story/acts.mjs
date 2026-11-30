@@ -1,20 +1,24 @@
 import { findBlocks, findTags, parseChange, hashKey, stripForPrompt, messageId, hasBlocks, readsBlockEdges } from './blocks.mjs';
 import { readTable, writeTable, computeState, isReflected, heldChanges, changeAt, applyOps, findMon, hpPercentOf, movePp, toID, hatchedParty, storyTick, isEgg, stateFormat, liveActions,
-  labSet, rngFor } from './state.mjs';
+  labSet, rngFor, ownTime } from './state.mjs';
+import { pointsOf } from './points.mjs';
+import { STATS } from '../engine/mon.mjs';
 import { revivalOf, labOf } from './fossil.mjs';
 import { readStored } from './stored.mjs';
 import { rulesAt } from './setting-changes.mjs';
 import { foldCtxAt, chatNowCtx } from './battle-rule.mjs';
 import { refusal, ruleError, ruleText } from './failure.mjs';
-import { findOocs, unwrapOocs } from './chat.mjs';
-import { pkbLog } from './prompts.mjs';
+import { findOocs, unwrapOocs, surveyBattles } from './chat.mjs';
+import { pkbLog, zoneAfterLog, RESULT_LINE_RE } from './prompts.mjs';
+import { zonePrompt } from './zone-ledger.mjs';
 import { coveredMarks } from './save.mjs';
 import { boxOf } from './diary.mjs';
 import { itemId, customInfo, withItemTags } from './custom-items.mjs';
 import { say } from './screen-text.mjs';
 import { commandsIn } from './commands.mjs';
 import { answeredLine } from './act-prompts.mjs';
-import { dropTaken, statusIn, statusMoneyAt, latestStatus } from './compat.mjs';
+import { dropTaken, statusMoneyAt } from './compat.mjs';
+import { sceneAt, sceneOfText } from './scene.mjs';
 import { withMachineStandard } from './machine-standards.mjs';
 import { worldAt, discWorld } from './compat-world.mjs';
 import { shopEvent, limitedKey } from './shop.mjs';
@@ -80,6 +84,8 @@ export function runAction(state, action, ctx, { normalize = false } = {}) {
   if (action.type === 'toss') events = events.map(e => (e.kind === 'item' ? { ...e, toss: true } : e));
 
   if (action.type === 'shop') events = [shopEvent(ops)];
+
+  if (action.type === 'zone') { const at = action.ops?.[0]?.zone?.at ?? null; events = events.map(e => (e.kind === 'item' ? { ...e, zone: at } : e)); }
 
   if (action.type === 'fish' && action.item) events = events.filter(e => !(e.kind === 'item' && e.item === itemId(action.item))).map(e => (e.kind === 'item' ? { ...e, fished: itemId(action.item) } : e));
   return { state: cur, ops, events, errors };
@@ -158,6 +164,7 @@ function opAspect(op) {
     case 'hold': return op.fromBag && uid(op.ref) ? `hold:${uid(op.ref)}` : null;
     case 'nickname': return uid(op.ref) ? `name:${uid(op.ref)}` : null;
     case 'evolvelock': return uid(op.ref) ? `lock:${uid(op.ref)}` : null;
+    case 'points': return uid(op.ref) ? `points:${uid(op.ref)}` : null; // the whole spread each time: the last one stands
     case 'boxname': return Number.isInteger(Number(op.box)) ? `boxname:${Number(op.box)}` : null;
     case 'breed': return op.stop || (uid(op.a) && uid(op.b)) ? 'breed' : null;
     case 'learn': return !op.skip && uid(op.ref) ? `moves:${uid(op.ref)}` : null;
@@ -206,7 +213,7 @@ function aspectNet(aspect, from, to, same) {
   if (!from) return null;
   const ref = { uid: key };
   const [was, now] = [monIn(from, key), monIn(to, key)];
-  const mon = ['hold', 'name', 'lock', 'moves'].includes(kind);
+  const mon = ['hold', 'name', 'lock', 'moves', 'points'].includes(kind);
   if (mon && !(was && now)) return null;
   switch (kind) {
     case 'place': {
@@ -223,6 +230,7 @@ function aspectNet(aspect, from, to, same) {
     case 'hold': return { type: 'hold', ops: (was.set.item || '') === (now.set.item || '') ? [] : [{ op: 'hold', ref, item: now.set.item || '', fromBag: true }] };
     case 'name': return { type: 'nickname', ops: (was.set.name || '') === (now.set.name || '') ? [] : [{ op: 'nickname', ref, name: now.set.name || '' }] };
     case 'lock': return { type: 'evolvelock', ops: (was.evolveLocked === true) === (now.evolveLocked === true) ? [] : [{ op: 'evolvelock', ref, locked: now.evolveLocked === true }] };
+    case 'points': return { type: 'points', ops: keyOf(was.points ?? null) === keyOf(now.points ?? null) ? [] : [{ op: 'points', ref, points: { ...now.points } }] };
     case 'boxname': {
       const box = Number(key), name = state => state.boxNames?.[box] ?? '';
       return { type: 'boxname', ops: name(from) === name(to) ? [] : [{ op: 'boxname', box, name: name(to) }] };
@@ -288,6 +296,12 @@ export function fishCasts(chat, { survey } = {}) {
   const actions = new Map([...liveActions(chat, { survey })].map(([id, live]) => [id, live.action]));
   for (const action of readQueue(chat).actions) if (!actions.get(action.id)) actions.set(action.id, action);
   return [...actions.values()].filter(action => action?.type === 'fish');
+}
+
+export function zoneActions(chat, { survey } = {}) {
+  const actions = new Map([...liveActions(chat, { survey })].map(([id, live]) => [id, live.action]));
+  for (const action of readQueue(chat).actions) if (!actions.get(action.id)) actions.set(action.id, action);
+  return [...actions.values()].filter(action => action?.type === 'zone' || action?.type === 'fish');
 }
 
 const shopNet = action => {
@@ -368,7 +382,7 @@ export function eventOf({ op, before, after }, ctx) {
     return found.length ? { customItems: Object.fromEntries(found) } : {};
   };
 
-  const hp = (mon, state) => (mon && sim ? hpPercentOf(sim, mon, stateFormat(state)) : null);
+  const hp = (mon, state) => (mon && sim ? hpPercentOf(sim, mon, stateFormat(state), state) : null);
   switch (op?.op) {
     case 'add': {
       const added = all(after).find(m => !byUid(before, m.uid));
@@ -391,7 +405,8 @@ export function eventOf({ op, before, after }, ctx) {
       return { kind: 'heal', who: w, hpFrom: hp(b, before), hpTo: hp(a, after),
         cured: !!(b && a && b.status && b.status !== 'fnt' && !a.status), revived: !!(b && a && b.hp === 0 && a.hp !== 0) };
     }
-    case 'item': return { kind: 'item', item: itemId(op.item), delta: op.delta, ...named([itemId(op.item)]) };
+    case 'item': return op.zone ? { kind: 'zone', ...op.zone }
+      : { kind: 'item', item: itemId(op.item), delta: op.delta, ...named([itemId(op.item)]) };
     case 'swap': {
       const at = w => { const i = before?.party.findIndex(m => m.uid === w.uid) ?? -1; return i >= 0 ? { party: i + 1 } : { box: true }; };
       const a = refWho(op.a), b = refWho(op.b);
@@ -413,6 +428,12 @@ export function eventOf({ op, before, after }, ctx) {
     case 'nickname': return { kind: 'nickname', who: refWho(op.ref), name: String(op.name ?? '').trim() };
 
     case 'evolvelock': { const w = refWho(op.ref); return { kind: 'evolvelock', who: w, locked: op.locked === true, ...(before ? { was: byUid(before, w?.uid)?.evolveLocked === true } : {}) }; }
+    case 'points': {
+
+      const w = refWho(op.ref); const [b, a] = pair(w);
+      const was = b && sim ? pointsOf(sim.Dex, b, !!before?.autoPoints) ?? {} : {}, now = a?.points ?? op.points ?? {};
+      return { kind: 'points', who: w, raised: STATS.filter(s => (now[s] ?? 0) > (was[s] ?? 0)), lowered: STATS.filter(s => (now[s] ?? 0) < (was[s] ?? 0)) };
+    }
     case 'hold': {
       const w = refWho(op.ref); const [b] = pair(w);
       const item = op.item ? itemId(op.item) : '', prev = b?.set.item || '';
@@ -430,6 +451,11 @@ export function eventOf({ op, before, after }, ctx) {
     }
     case 'money': return { kind: 'money', delta: op.delta };
 
+    case 'badge': {
+      const had = new Set(before?.badges ?? []), got = (after?.badges ?? []).find(id => !had.has(id) && (op.ids ?? []).includes(id));
+      return got ? { kind: 'badge', id: got } : before ? null : { kind: 'badge', id: op.ids?.[0] ?? null };
+    }
+
     case 'learn': {
       const w = refWho(op.ref);
       return op.skip ? { kind: 'skipmove', who: w, move: toID(op.move) }
@@ -443,6 +469,8 @@ export function eventOf({ op, before, after }, ctx) {
     // Items outside battle: vitamins, Exp. Candy, Ability Capsule/Patch, Mints, Bottle Caps
     case 'evs': {
       const w = refWho(op.ref); const [b, a] = pair(w);
+
+      if (before?.autoPoints || after?.autoPoints) return { kind: 'evs', who: w, stat: op.stat, hidden: true };
       return { kind: 'evs', who: w, stat: op.stat, from: b?.set.evs?.[op.stat] ?? 0, to: a?.set.evs?.[op.stat] ?? 0 };
     }
     case 'exp': {
@@ -523,6 +551,13 @@ export function actsIn(text, table) {
 
 export const heldLine = lang => say(lang, 'notice.held');
 
+const discReading = (chat, here, reading, region, place) => withMachineStandard(reading, region, discWorld(worldAt(chat)(place), here.formGen, here.battleRule));
+
+export function machineStandardNow(chat, ctx) {
+  const place = (chat?.message ?? []).length;
+  return discReading(chat, foldCtxAt(chat, ctx)(place), rulesAt(chat)(place), sceneAt(chat).latest()?.region ?? null, place).machineStd;
+}
+
 export function changesIn(text, chat, ctx, lang) {
   if (!hasBlocks(text)) return null;
   const messages = chat?.message ?? [];
@@ -540,32 +575,36 @@ export function changesIn(text, chat, ctx, lang) {
   const blocks = findBlocks(text, index >= 0 ? readAt(index) : undefined).filter(b => b.kind === 'change');
   if (!blocks.length) return null;
   let state = null, table = null, status = null;
-  if (index >= 0 && ctx) ({ state, table, status } = computeState(chat, ctx, { uptoIndex: index - 1 }));
+  if (index >= 0 && ctx) ({ state, table, status } = computeState(chat, ctx, { uptoIndex: index - 1, open: true }));
 
-  const own = index >= 0 ? null : statusIn({ role: 'char', data: text });
+  const scene = sceneAt(chat);
+  const own = index >= 0 ? null : sceneOfText(chat, text);
   const ctxAt = foldCtxAt(chat, ctx, { next: own });
-  const at = ctx && { ...(index >= 0 ? ctxAt(index) : ctx), status: statusIn(messages[index]) ?? status };
+  const at = ctx && { ...(index >= 0 ? ctxAt(index) : ctx), status: (index >= 0 ? scene.in(index) : null) ?? status, ...(scene.ours ? { ownBadges: true } : {}) };
 
   const reading = index >= 0 ? readAt(index) : undefined;
 
-  const region = (own ?? (index >= 0 ? at?.status ?? statusIn(messages[index]) ?? latestStatus(chat, index) : latestStatus(chat)))?.region ?? null;
+  const region = (own ?? (index >= 0 ? at?.status ?? scene.in(index) ?? scene.latest(index) : scene.latest()))?.region ?? null;
 
-  const place = index >= 0 ? index : messages.length, here = ctxAt(place);
-  const machineReading = withMachineStandard(reading ?? readAt(place), region, discWorld(worldAt(chat)(place), here.formGen, here.battleRule));
+  const place = index >= 0 ? index : messages.length;
+  const machineReading = discReading(chat, ctxAt(place), reading ?? readAt(place), region, place);
   const chatId = index >= 0 ? messageId(messages[index], index) : null;
+
+  if (state && messages[index]?.role === 'char') state = ownTime(state, text, chatId, ctxAt(index), at.status);
   const held = index >= 0 ? heldChanges(chat, table ?? readTable(chat)) : new Set();
   const events = [], errors = [];
   for (const [n, block] of blocks.entries()) {
     if (held.has(changeAt(index, n))) { errors.push(heldLine(lang)); continue; }
     const { ops, errors: unread } = parseChange(block.body, machineReading);
     errors.push(...unread.map(note => ruleText(note, lang)));
-    if (!state) { events.push(...ops.map(op => eventOf({ op, before: null, after: null }, null))); continue; }
+    if (!state) { events.push(...ops.map(op => eventOf({ op, before: null, after: null }, null)).filter(Boolean)); continue; }
     const result = applyOps(state, ops, at, `${chatId}:${block.key}`, table, { trace: true });
     state = result.state;
     for (const step of result.steps) {
       if (step.error) errors.push(step.notes.length ? step.notes.map(note => ruleText(note, lang)).join(' / ') : step.error);
       else {
-        events.push(eventOf(step, at));
+        const event = eventOf(step, at);
+        if (event) events.push(event);
 
         errors.push(...step.notes.map(note => ruleText(note, lang)));
       }
@@ -577,7 +616,7 @@ export function changesIn(text, chat, ctx, lang) {
 export function passingIn(chat, ctx, index) {
   const message = chat?.message?.[index];
   if (!ctx || message?.role !== 'char') return [];
-  const { state } = computeState(chat, ctx, { uptoIndex: index - 1 });
+  const { state } = computeState(chat, ctx, { uptoIndex: index - 1, open: true });
   return storyTick(state, messageId(message, index), foldCtxAt(chat, ctx)(index)).events;
 }
 
@@ -595,15 +634,24 @@ export function passingTold(chat, ctx, index) {
   }
 }
 
-export function passingLog(chat, ctx, { names = null, lang = 'ko' } = {}) {
-  const latest = (chat?.message ?? []).findLastIndex(m => m?.role === 'user');
-  return pkbLog(passingTold(chat, ctx, latest), { lang, en: names });
-}
-
 export function isLatestOwn(chat, text) {
   const messages = chat?.message ?? [];
   const latest = messages.findLastIndex(m => m?.role === 'user');
   return latest >= 0 && String(messages[latest].data ?? '') === String(text ?? '');
+}
+
+export function latestTagIn(chat, text, table) {
+  const messages = chat?.message ?? [];
+  const latest = messages.findLastIndex(m => m?.role === 'user');
+  if (latest < 0) return false;
+  return findTags(String(text ?? '')).some(t => table?.acts?.[t.key]
+    && messages.every((m, i) => String(m?.data ?? '').includes(tagText(t.key)) === (i === latest)));
+}
+
+export function isLatestOnly(chat, text) {
+  if (!isLatestOwn(chat, text)) return false;
+  const all = String(text ?? '');
+  return (chat?.message ?? []).filter(m => String(m?.data ?? '') === all).length === 1;
 }
 
 // -- Text sent to the AI -----------------------------
@@ -645,16 +693,49 @@ function guided(ooc, guide) {
 const END_SLOT = '\uE000';
 const oocEnd = text => text.replace(/\)(\s*(?:<\/pkb-story\s*>)?\s*)$/, `${END_SLOT})$1`);
 
-export function promptText(text, chat, table, { names = null, lang = 'ko', guide = null, commands: taking = false, moved = false, ctx = null } = {}) {
+const zoneMemo = new WeakMap();
+function zonePromptOf(chat, table) {
+  const sig = `${chat?.message?.length ?? 0}|${chat?.message?.at(-1)?.data?.length ?? 0}|${chat?.scriptstate?.[QUEUE_VAR] ?? ''}`;
+  const kept = chat && zoneMemo.get(chat);
+  if (kept?.sig === sig && kept.table === table) return kept.zone;
+  const survey = surveyBattles(chat, table ?? readTable(chat));
+  const zone = zonePrompt(chat, zoneActions(chat, { survey }), { survey, table: table ?? readTable(chat) });
+  if (chat) zoneMemo.set(chat, { sig, table, zone });
+  return zone;
+}
+
+export function latestPieces(chat, table, { names = null, lang = 'ko', commands: taking = false, ctx = null } = {}) {
+  const messages = chat?.message ?? [];
+  const latest = messages.findLastIndex(m => m?.role === 'user');
+  if (latest < 0) return { latest, line: null, log: '', top: '' };
+  const commands = taking ? commandsIn(messages[latest], latest, rulesAt(chat)(latest)) : [];
+  const line = commands.length ? answeredLine(commands.every(block => block.own)) : null;
+  const own = findTags(String(messages[latest].data ?? '')).filter(t => table?.acts?.[t.key]);
+  let events = [];
+  if (own.length) events = own.flatMap(t => table.acts[t.key].events ?? []);
+  else if (nextOwnMessage(chat, readQueue(chat), table) === latest) events = readQueue(chat).actions.flatMap(a => a.events ?? []);
+  if (ctx) events = [...passingTold(chat, ctx, latest), ...events];
+
+  const zone = zonePromptOf(chat, table);
+  const split = zone.afterSend(zone.withOutcomes(events), { latest, prev: messages.findLastIndex((m, i) => i < latest && m?.role === 'user') });
+  events = split.now;
+  const shop = events.filter(e => e?.kind === 'shop');
+  const after = shop.length ? shopBalance(chat, { upto: latest }) : null;
+  const money = after === null ? null : after - shop.reduce((sum, e) => sum + (e.got ?? 0) - (e.spent ?? 0), 0);
+  return { latest, line, log: pkbLog(events, { lang, en: names, money }), top: zoneAfterLog(split.after, { lang, en: names }) };
+}
+
+const HOLD = String.fromCharCode(0xE001);
+
+export const heldIn = messages => Array.isArray(messages) && messages.some(m => typeof m?.content === 'string' && m.content.includes(HOLD));
+
+export function promptText(text, chat, table, { names = null, lang = 'ko', guide = null, commands: taking = false, moved = false, ctx = null, latest: mode, hold = false } = {}) {
   const messages = chat?.message ?? [];
   let out = String(text ?? '');
-  const latest = messages.findLastIndex(m => m?.role === 'user');
-  const latestText = latest >= 0 ? String(messages[latest].data ?? '') : null;
-  const mine = isLatestOwn(chat, text);
-
-  const commands = taking && mine ? commandsIn(messages[latest], latest, rulesAt(chat)(latest)) : [];
-  const line = commands.length ? answeredLine(commands.every(block => block.own)) : null;
-  let slot = !!line;
+  if (mode === undefined) mode = latestTagIn(chat, out, table) || isLatestOnly(chat, out) ? 'attach' : null;
+  const pieces = mode === 'attach' ? latestPieces(chat, table, { names, lang, commands: taking, ctx }) : null;
+  const line = pieces?.line ?? null;
+  let slot = mode === 'request' ? taking && /<\s*pkb-act\b/i.test(out) : !!line;
   const covered = coveredIn(chat);
   for (const ooc of findOocs(out).reverse()) {
     if (covered.has(ooc.info.mark)) { out = out.slice(0, ooc.start) + out.slice(ooc.end); continue; }
@@ -667,22 +748,64 @@ export function promptText(text, chat, table, { names = null, lang = 'ko', guide
     slot = false;
   }
   out = unwrapOocs(out); // remaining OOCs of ours: strip the tag, keep the OOC
-  let events = [];
-  const own = findTags(out).filter(t => table?.acts?.[t.key]);
-  if (own.length && own.some(t => latestText?.includes(tagText(t.key)))) events = own.flatMap(t => table.acts[t.key].events ?? []);
-  else if (!own.length && mine && nextOwnMessage(chat, readQueue(chat), table) === latest) {
-    events = readQueue(chat).actions.flatMap(a => a.events ?? []);
+
+  const wild = findTags(out).filter(t => table?.meta?.[t.key]?.wild);
+  if (wild.length) {
+    const zone = zonePromptOf(chat, table);
+    for (const t of wild.reverse()) if (zone.hidden(t.key)) out = out.replace(new RegExp(String.raw`\s*(?:${RESULT_LINE_RE.source}\s*)?<pkb#${t.key}>`), '');
   }
-
-  if (ctx && mine) events = [...passingTold(chat, ctx, latest), ...events];
   out = stripForPrompt(moved ? dropTaken(out) : out);
-  if (line) out = out.includes(END_SLOT) ? out.replace(END_SLOT, `\n${line}`) : `${out}\n(OOC: ${line})`;
-
-  const shop = events.filter(e => e?.kind === 'shop');
-  const after = shop.length ? shopBalance(chat, { upto: latest }) : null;
-  const money = after === null ? null : after - shop.reduce((sum, e) => sum + (e.got ?? 0) - (e.spent ?? 0), 0);
-  const log = pkbLog(events, { lang, en: names, money });
-  return log ? `${out}\n${log}` : out;
+  if (mode === 'request') return out.trim() || !hold ? out : HOLD;
+  if (mode !== 'attach') return out;
+  if (line) out = out.includes(END_SLOT) ? out.replace(END_SLOT, () => `\n${line}`) : `${out}\n(OOC: ${line})`;
+  return [pieces.top, out, pieces.log].filter(Boolean).join('\n');
 }
+
+const MARKS = new RegExp(`[${END_SLOT}${HOLD}]`, 'g');
+const count = (text, part) => text.split(part).length - 1;
+const joined = (...parts) => parts.filter(p => p.trim()).join('\n');
+
+function withPieces(text, { line, log, top }, raw) {
+  // held: nothing else was left of the text, so the pieces take its place
+  if (text.includes(HOLD)) return text.replace(HOLD, () => [top, line ? `(OOC: ${line})` : '', log].filter(Boolean).join('\n'));
+
+  const earlier = count(text, '<pkb-log>') > count(raw, '<pkb-log>');
+  let out = text;
+  if (line && !out.includes(line)) out = out.includes(END_SLOT) ? out.replace(END_SLOT, () => `\n${line}`) : joined(out, `(OOC: ${line})`);
+  if (log && !earlier && !out.includes(log)) out = joined(out, log);
+  if (top && !earlier && !out.includes(top)) out = joined(top, out);
+  return out;
+}
+
+export function latestTarget(messages, chat, latest = (chat?.message ?? []).findLastIndex(m => m?.role === 'user')) {
+  if (!Array.isArray(messages)) return -1;
+  const id = chat?.message?.[latest]?.chatId;
+  const at = typeof id === 'string' ? messages.findLastIndex(m => m?.memo === id) : -1;
+  if (at >= 0) return at;
+  const held = messages.flatMap((m, i) => (typeof m?.content === 'string' && m.content.includes(HOLD) && typeof m?.memo !== 'string' && m?.role !== 'assistant' ? [i] : []));
+  return held.length === 1 ? held[0] : -1;
+}
+
+export function placeLatest(messages, { chat = null, latest = -1, line = null, log = '', top = '' } = {}) {
+  if (!Array.isArray(messages)) return messages;
+  const at = chat && latest >= 0 ? latestTarget(messages, chat, latest) : -1;
+  const raw = String(chat?.message?.[latest]?.data ?? '');
+  let changed = false;
+  const out = [];
+  messages.forEach((m, i) => {
+    if (typeof m?.content !== 'string') { out.push(m); return; }
+    let content = i === at ? withPieces(m.content, { line, log, top }, raw) : m.content;
+    content = content.replace(MARKS, '');
+    if (content === m.content) { out.push(m); return; }
+    changed = true;
+
+    if (m.content.includes(HOLD) && !content.trim() && !m.multimodals?.length) return;
+    out.push({ ...m, content });
+  });
+  return changed ? out : messages;
+}
+
+const UNESCAPED = ['{', '}', '(', ')', '&lt;', '&gt;', ':', ';'];
+export const unescapedCbs = text => String(text ?? '').replace(/[\uE9B8-\uE9BF]/g, c => UNESCAPED[c.charCodeAt(0) - 0xE9B8]);
 
 export { tagText };

@@ -1,5 +1,5 @@
 // from pokerogue src/pipelines/glsl/sprite-frag-shader.frag @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-11-22. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
 // from pokerogue src/pipelines/sprite.ts @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/phases/tera-phase.ts @ 7d7da4a8 (AGPL-3.0-only)
 // from pokerogue src/ui/battle-info/battle-info.ts @ 7d7da4a8 (AGPL-3.0-only)
@@ -136,6 +136,7 @@ void main() {
 }`;
 
 const PIPELINE = 'TeraFX';
+const sharedTargets = new WeakMap();
 let TeraFX;
 // The Phaser stand-in (Node tests) has no Renderer -> skipped without glow
 function teraPipelineClass() {
@@ -143,8 +144,25 @@ function teraPipelineClass() {
   if (!Base) return null;
   return TeraFX ??= class extends Base {
     constructor(game) {
-      super({ game, fragShader: FRAG }); this.teraColor = [0, 0, 0];
-      this.screenMatrix = new Phaser.GameObjects.Components.TransformMatrix();
+
+      super({ game, fragShader: FRAG, renderTarget: false }); this.teraColor = [0, 0, 0]; // 0-1 (glow divides by 255 once)
+      const Matrix = Phaser.GameObjects.Components.TransformMatrix; // scratch for each draw
+      this.screenMatrix = new Matrix(); this.worldMatrix = new Matrix(); this.parentMatrix = new Matrix(); this.worldOrigin = { x: 0, y: 0 };
+      const { renderer } = this;
+      let shared = sharedTargets.get(renderer);
+      if (!shared) {
+        shared = { target: new Phaser.Renderer.WebGL.RenderTarget(renderer, renderer.width, renderer.height, 1, 0, true, true), users: 0 };
+        sharedTargets.set(renderer, shared);
+      }
+      shared.users++;
+      this.currentRenderTarget = shared.target;
+    }
+
+    destroy() {
+      const { renderer } = this, shared = sharedTargets.get(renderer);
+      if (this.currentRenderTarget && shared && --shared.users === 0) { shared.target.destroy(); sharedTargets.delete(renderer); }
+      this.currentRenderTarget = null;
+      super.destroy();
     }
 
     drawSpriteArea(renderTarget, object, world) {
@@ -170,8 +188,8 @@ function teraPipelineClass() {
       const object = this.gameObject, texture = this.game.textures.get('tera');
       if (!object || !texture?.source?.[0]?.glTexture) { this.bindAndDraw(renderTarget); return; }
 
-      const m = object.getWorldTransformMatrix();
-      const origin = m.transformPoint(-object.displayOriginX, -object.displayOriginY);
+      const m = object.getWorldTransformMatrix(this.worldMatrix, this.parentMatrix);
+      const origin = m.transformPoint(-object.displayOriginX, -object.displayOriginY, this.worldOrigin);
       const det = m.a * m.d - m.b * m.c || 1;
       this.bind();
       this.set1i('uMainSampler', 0);
@@ -182,7 +200,8 @@ function teraPipelineClass() {
       this.set2f('uAxisY', -m.b / det, m.a / det);
       this.set1f('fieldScale', 6);
       this.set1f('teraTime', (this.game.getTime() % 500000) / 500000);
-      this.set3f('teraColor', ...this.teraColor.map(c => c / 255));
+      const color = this.teraColor;
+      this.set3f('teraColor', color[0], color[1], color[2]);
       this.bindTexture(texture.source[0].glTexture, 1);
       this.drawSpriteArea(renderTarget, object, m);
     }
@@ -205,7 +224,8 @@ export class TeraView {
     if (!type) return;
     object.setPostPipeline(PIPELINE);
     const instance = object.getPostPipeline(PIPELINE);
-    for (const fx of [instance].flat()) fx.teraColor = Array.isArray(type) ? type : typeRgb(type);
+    const color = (Array.isArray(type) ? type : typeRgb(type)).map(c => c / 255);
+    for (const fx of [instance].flat()) fx.teraColor = color;
   }
 
   applySprite(pokemon) { if (pokemon.mon?.tera) this.glow(pokemon.getSprite(), pokemon.mon.tera); }
@@ -214,7 +234,7 @@ export class TeraView {
     const scene = this.scene;
     if (!type) { info.teraIcon?.setVisible(false); return; }
     if (!info.teraIcon) {
-      info.teraIcon = scene.add.sprite(0, 0, 'icon_tera').setOrigin(0).setScale(0.5);
+      info.teraIcon = scene.add.image(0, 0, 'icon_tera').setOrigin(0).setScale(0.5);
       info.container.add(info.teraIcon);
     }
     const [r, g, b] = typeRgb(type);

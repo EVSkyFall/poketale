@@ -1,0 +1,44 @@
+{
+  "pokeapi": {
+    "repository": "https://github.com/PokeAPI/pokeapi",
+    "commit": "2bf639e5572812a67d2b94903fdcb9d095f5aeb2",
+    "path": "data/v2/csv",
+    "license": "BSD-3-Clause - data/sources/pokeapi/LICENSE.md"
+  },
+  "shared": "encounter_slots·location_areas·locations·versions·encounter_condition_values·location_names.en 와 PKHeX 장소 이름 글은 낚시 원본(data/sources/fishing, 같은 커밋)을 같이 씀",
+  "files": [
+    "encounters.zone.csv",
+    "encounters.surf.csv",
+    "encounter_condition_value_map.zone.csv",
+    "encounter_condition_value_map.surf.csv"
+  ],
+  "sha256": {
+    "encounters.zone.csv": "8b7e8ddd416c14284e6388111bcd7c3fd3e15023fda63a078cf91fb5afe641da",
+    "encounters.surf.csv": "51ab073d44cf9d75e760035990891e2be9f6dcce700b805a364202aab089f4a4",
+    "encounter_condition_value_map.zone.csv": "498e5317a1b67eb5a775592c3565b8e8aa45795606e0bb40c365c3f69e9af5c9",
+    "encounter_condition_value_map.surf.csv": "aabefaa35df0932a7519fada05e35eccb725c47a0148688ba692542a11d7c61a"
+  },
+  "derived": {
+    "encounters.zone.csv": {
+      "from": "encounters.csv",
+      "sha256_of_source": "93ba8853ac871719d230a6406c91f8418754fdc773f2f4b9f476007f743b4955",
+      "rule": "version_id 가 1·2·4·5·7·8·10·11·12·13·15·16·17·18·23·24·27·28·33·34·35·50·36·51·9·14·21·22·29·30 (게임 표들 - tools/build-zone.mjs GAMES) 이고 encounter_slot 의 방법이 땅(walk 1, dark-grass 8, grass-spots 9, cave-spots 10, bridge-spots 11, yellow-flowers 14, purple-flowers 15, red-flowers 16, rough-terrain 17, overworld 38, overworld-flying 40, overworld-dirt 56, wanderer 57)인 줄만. 줄 내용은 그대로 (원본 3.2MB 를 저장소에 넣지 않으려고)"
+    },
+    "encounters.surf.csv": {
+      "from": "encounters.csv",
+      "sha256_of_source": "93ba8853ac871719d230a6406c91f8418754fdc773f2f4b9f476007f743b4955",
+      "rule": "encounters.zone.csv 와 같은 판들이고 encounter_slot 의 방법이 파도타기(surf 5, surf-spots 13, overworld-water 39, wanderer-water 58)인 줄만. 줄 내용은 그대로"
+    },
+    "encounter_condition_value_map.zone.csv": {
+      "from": "encounter_condition_value_map.csv",
+      "sha256_of_source": "e7e566eb07f53aab34065869a245359cc8c0313ca97872de5fd07d1867a46c7a",
+      "rule": "encounters.zone.csv 에 있는 encounter_id 의 줄만. 줄 내용은 그대로"
+    },
+    "encounter_condition_value_map.surf.csv": {
+      "from": "encounter_condition_value_map.csv",
+      "sha256_of_source": "e7e566eb07f53aab34065869a245359cc8c0313ca97872de5fd07d1867a46c7a",
+      "rule": "encounters.surf.csv 에 있는 encounter_id 의 줄만. 줄 내용은 그대로"
+    }
+  },
+  "normalization": "UTF-8, CRLF normalized to LF before hashing"
+}

@@ -1,0 +1,33 @@
+{
+  "game": "Brilliant Diamond / Shining Pearl (story/machine-standards.mjs bdsp)",
+  "pkhex": {
+    "repository": "https://github.com/kwsch/PKHeX",
+    "commit": "6c9583883c7551ac74a4b74180cead249d4277b8",
+    "path": "PKHeX.Core/Resources",
+    "license": "GPL-3.0 (PKHeX 저장소) - 우리 AGPL-3.0 와 함께 쓸 수 있음. 게임에서 뽑은 만남 표·장소 이름 글만 쓰고 PKHeX 코드는 쓰지 않음 (풀기는 tools/build-encounters.mjs)"
+  },
+  "files": [
+    "slots.csv",
+    "text_bdsp_00000_en.txt",
+    "text_bdsp_00000_ko.txt"
+  ],
+  "sha256": {
+    "slots.csv": "b8e16907a5d2343ca85017099f681714c749d0e777dbe9f4b4f66c5f9039469c",
+    "text_bdsp_00000_en.txt": "1da701f6549df99f974e1bf311d03e7d6d8dbc018b4521a478e77fa23bd805b8",
+    "text_bdsp_00000_ko.txt": "bc1405452fd6d698adc370bbb20f5376b8687cb12b66818af10c37ec5c608f6a"
+  },
+  "derived": {
+    "slots.csv": {
+      "from": [
+        "legality/wild/Gen8/encounter_bd.pkl",
+        "legality/wild/Gen8/encounter_sp.pkl"
+      ],
+      "sha256_of_source": {
+        "legality/wild/Gen8/encounter_bd.pkl": "4fbb5138ff5aa26d0516d6a6dc10d4e3a544f566bf2c86387a2f36b287d615d0",
+        "legality/wild/Gen8/encounter_sp.pkl": "eb505102bfb6e26f361a7b6d0723ff82b4566b5f50ab2c26e99b62e837193abb"
+      },
+      "rule": "PKHeX BinLinker 묶음을 tools/build-encounters.mjs (decodeBdsp) 로 풀어 칸 값 그대로 CSV 로 (풀숲·파도타기·낚싯대 셋만 - 바위깨기·꿀나무 뺌, 두 판에 같은 줄은 versions \"bd|sp\" 한 줄)"
+    }
+  },
+  "normalization": "UTF-8, CRLF normalized to LF before hashing"
+}

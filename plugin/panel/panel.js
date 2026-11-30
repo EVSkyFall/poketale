@@ -1,14 +1,16 @@
 import { panelModel, reduce, initialUi, openUi, openWays, DEFAULT_PANEL_OPEN, levelUpPlan, levelUpAction, evolutionMoves, evolveAction, teachAction, rememberAction, petAction, recordAction, trainAction, spinInto, actions, boxName,
-  pendingCount, DEFAULT_SCREEN_PLACE, liveScreen, screenTab, slotView, namesFor, restedSlots, fishMessage, boxArrivals, hatchLook } from '../../story/panel.mjs';
-import { screenView } from '../../story/panel-screens.mjs';
+  pendingCount, DEFAULT_SCREEN_PLACE, liveScreen, screenTab, slotView, namesFor, restedSlots, boxArrivals, hatchLook } from '../../story/panel.mjs';
+import { screenView, barValue } from '../../story/panel-screens.mjs';
 import { loadExpText } from '../../director/steps-exp.js';
 import { rememberableMoves, dynamaxLevelShown } from '../../story/state.mjs';
+import { chatGimmicks } from '../../story/gimmicks.mjs';
 import { trainBlock } from '../../story/training.mjs';
 import { renderPanel, panelShell, PANEL_STATES, OWN_CLASS, sheetCss, sheetArt, REST_GLOW_MS, SIZE, panelShift, panelLift, shiftLimits } from '../../story/panel-html.mjs';
 import { unreadableLine } from '../../story/stored.mjs';
 import { WHAT, failureText } from '../../story/failure.mjs';
 import { CHAT_SCREEN } from '../battle/stage.js';
-import { bagMoney, compatTravel, latestStatus } from '../../story/compat.mjs';
+import { bagMoney, compatTravel } from '../../story/compat.mjs';
+import { latestScene } from '../../story/scene.mjs';
 import { labAt } from '../../story/fossil.mjs';
 import { dexHome, preStoryRegions } from '../../story/dex.mjs';
 import { storyMentions } from '../../story/dex-mentions.mjs';
@@ -23,6 +25,8 @@ const SWIPE_PX = 40;
 const ECHO_MS = 400;
 
 const HIT_BIND_BATCH = 16;
+
+const HOLD = Object.freeze({ wait: 400, every: 70, most: 80 });
 
 const TYPING = ':is(input, textarea, select, [contenteditable]:not([contenteditable="false"])):focus';
 
@@ -48,11 +52,22 @@ export function canHover(win = globalThis) {
 
 export const DRAG_START = 6;
 
+const uiKey = ui => JSON.stringify({ ...ui, fresh: null, seen: null }); // what was seen is bookkeeping, not a change on the screen
+
+export function pressSound(before, after, effect = null) {
+  if (!before.open && after.open) return 'open';
+  if (after.message?.error && after.message !== before.message) return 'error';
+  if (!effect && uiKey(before) === uiKey(after)) return null;
+  return 'select';
+}
+
+const inStory = ctx => [ctx?.formGen ?? null, chatGimmicks(ctx)];
+
 const notMouse = event => typeof event?.pointerType === 'string' && event.pointerType !== '' && event.pointerType !== 'mouse';
 
-export async function startPanel({ doc, read, queueAction, screens, changes = () => () => {}, resume = async () => {}, toggleAux = async () => null, debugAdd = async () => {}, debugEdit = async () => {}, debugHeal = async () => {}, debugBadges = async () => {}, debugLock = async () => {}, fish = async () => null, openBattle = async () => {},
+export async function startPanel({ doc, read, queueAction, screens, changes = () => () => {}, resume = async () => {}, toggleAux = async () => null, debugAdd = async () => {}, debugEdit = async () => {}, debugHeal = async () => {}, debugBadges = async () => {}, debugLock = async () => {}, fish = async () => null, fishPeek = async () => null, openBattle = async () => {},
   botTravel = async () => {}, quickImport = async () => {}, importLater = async () => {}, pictures = null, place = () => DEFAULT_SCREEN_PLACE, trainer = async () => null, shift = () => 0,
-  restSound = () => {}, mouse = canHover, open = () => DEFAULT_PANEL_OPEN, stay = () => false, drag = () => false, moveShift = async () => {},
+  sound = () => {}, mouse = canHover, open = () => DEFAULT_PANEL_OPEN, stay = () => false, drag = () => false, moveShift = async () => {},
   tale = () => null, setTale = async () => {}, openSettings = async () => {} }) {
   const body = await doc.querySelector('body');
   if (!body) return null;
@@ -127,6 +142,33 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
   }
   /** Listens for taps outside (on) or stops (off) */
   const listenOutside = listenWhile(outsideListeners, () => { down = null; });
+
+  let holding = null, heldAt = 0;
+  const stopHold = () => {
+    if (!holding) return;
+    clearTimeout(holding.timer);
+    holding = null;
+    listenHold(false);
+  };
+  const listenHold = listenWhile({ pointerup: stopHold, pointercancel: stopHold });
+  function holdStep() {
+    const held = holding;
+    if (!held || stopped) return stopHold();
+    if (++held.n > HOLD.most) return stopHold();
+    const before = uiKey(ui);
+    press(held.hit, { quiet: true }).then(() => {
+      if (holding !== held) return;
+      if (uiKey(ui) === before) stopHold(); // at its end (0, 32, nothing left)
+      else held.timer = setTimeout(holdStep, HOLD.every);
+    }, error => { stopHold(); console.warn('[poke-battle] 패널', error); });
+  }
+  function startHold(hit) {
+    stopHold();
+    heldAt = Date.now();
+    holding = { hit, n: 0, timer: setTimeout(holdStep, HOLD.wait) };
+    listenHold(true);
+    press(hit).catch(error => console.warn('[poke-battle] 패널', error));
+  }
 
   const STRIP_FRESH = 500;
   let dwell = null, grace = null; // the timers: the stay on the bar, the time beyond the slack
@@ -320,7 +362,7 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
       now.money = bagMoney(cur.chat, cur.compat, cur.state);
       now.compat = !!cur.compat;
       now.dex = dex;
-      now.labHere = labAt(latestStatus(cur.chat));
+      now.labHere = labAt(latestScene(cur.chat));
       now.tale = taleNow;
     }
     await draw();
@@ -356,6 +398,24 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
           press(hit).catch(error => console.warn('[poke-battle] 패널', error));
         };
         if (hit.t === 'blank') return [element, listener];
+        if (hit.hold) {
+          await element.addEventListener('pointerdown', event => { if (swipedJust() || stopped) return; took(event); startHold(hit); });
+          // a click with no pointer before it (the keyboard) steps once
+          await element.addEventListener('click', event => { took(event); if (Date.now() - heldAt > ECHO_MS * 3) press(hit).catch(error => console.warn('[poke-battle] 패널', error)); });
+          return null;
+        }
+        if (hit.bar) {
+
+          await element.addEventListener('click', event => {
+            took(event);
+            element.getBoundingClientRect().then(r => {
+              const v = barValue(event?.clientX - r?.left, r?.width, hit.bar);
+              if (v === null) return;
+              return press({ ...hit, v });
+            }).catch(error => console.warn('[poke-battle] 패널', error));
+          });
+          return null;
+        }
         await element.addEventListener('click', listener);
         await hoverBar(element, hit);
         return null;
@@ -495,11 +555,12 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
 
   const envNow = () => ({ state: now.state, ctx: now.ctx, lang: now.lang, locked: now.locked, debug: now.debug, place: place(), open: mode, stay: !!stay(), labHere: now.labHere ?? false });
 
-  async function press(hit, { hover: byHover = false } = {}) {
+  async function press(hit, { hover: byHover = false, quiet = false } = {}) {
     if (busy || !now) return;
     if (!byHover) endHover();
     else if (hit.t === 'bar') { hoverOpen = true; hoverAt = Date.now(); }
     if (hit.t === 'aux') {
+      sound('select');
       busy = true; // one flip per tap
       try { await toggleAux(); } finally { busy = false; }
       missed = false; // the forced re-read below covers notices that arrived meanwhile
@@ -507,6 +568,8 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
     }
     const { ui: next, effect } = reduce(ui, hit, envNow());
     const opening = !ui.open && next.open, folding = ui.open && !next.open;
+    const tone = byHover || quiet ? null : pressSound(ui, next, effect);
+    if (tone) sound(tone);
     ui = next;
     if (!effect) {
       await draw();
@@ -525,7 +588,10 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
     }
   }
 
-  const say = (text, error = false) => { ui = { ...ui, message: text ? { text, error } : null }; };
+  const say = (text, error = false) => {
+    if (text && error) sound('error');
+    ui = { ...ui, message: text ? { text, error } : null };
+  };
   const findMon = uid => now?.state.party.find(m => m.uid === uid) ?? now?.state.box.find(m => m.uid === uid) ?? null;
 
   if (globalThis.pokeBattleDebug) {
@@ -556,7 +622,7 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
     const uids = restedSlots(before, after);
     if (!uids.length) return;
     glow = { uids, until: Date.now() + REST_GLOW_MS };
-    restSound();
+    sound('rest');
   }
 
   async function run(effect, target, lang) {
@@ -585,7 +651,7 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
 
           const dynamaxShown = !!now?.state && dynamaxLevelShown(now.state, now.ctx?.status?.region ?? null);
 
-          await screens.session(open => open.summary(mon, onRename, now?.state.customItems, onEvolveLock, dynamaxShown, now?.ctx?.formGen ?? null));
+          await screens.session(open => open.summary(mon, onRename, now?.state.customItems, onEvolveLock, dynamaxShown, ...inStory(now?.ctx)));
           return void await refresh({ force: true });
         }
         case 'levelup': return void await (place() === 'window' ? levelUpWindow(effect.uid, target, lang) : levelUpStep(effect.uid, target, lang));
@@ -608,7 +674,7 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
           const done = [];
           try {
             await screens.session(async open => {
-              for (const { step, mon } of steps) done.push({ step, mon, result: await open.evolution(mon, step.into, species => evolutionMoves(ctx, mon, species)) });
+              for (const { step, mon } of steps) done.push({ step, mon, result: await open.evolution(mon, step.into, species => evolutionMoves(ctx, mon, species), ...inStory(ctx)) });
             });
           } finally {
             const action = evolveAction(effect, done);
@@ -622,7 +688,7 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
           const mon = findMon(effect.uid);
           if (!mon) return;
           const party = now.state.party;
-          const result = await screens.session(open => open.learnMove(mon, effect.move, party));
+          const result = await screens.session(open => open.learnMove(mon, effect.move, party, ...inStory(now?.ctx)));
           const action = teachAction(mon, effect.item, effect.move, result, effect.disc);
           if (action) await queue(action, undefined, target, lang);
           else await refresh({ force: true });
@@ -634,8 +700,8 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
           if (!mon) return;
           const party = now.state.party, moves = rememberableMoves(now.ctx, mon, now.state);
           const result = await screens.session(async open => {
-            const move = await open.rememberMove(mon, moves, party);
-            return move ? { move, ...await open.learnMove(mon, move, party) } : null;
+            const move = await open.rememberMove(mon, moves, party, ...inStory(now?.ctx));
+            return move ? { move, ...await open.learnMove(mon, move, party, ...inStory(now?.ctx)) } : null;
           });
           const action = rememberAction(mon, result);
           if (action) await queue(action, undefined, target, lang);
@@ -654,9 +720,9 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
             for (let awake = false; mon && !open.closed; awake = true) {
               const ctx = now.ctx;
               const lock = now.debug ? locked => debugLock(effect.uid, locked, target) : null; // debug mode: the friendship lock after the screen's numbers
-              const pet = await open.amie(mon, { debug: now.debug, state: now.state, party: now.state.party, awake, trainWhy: trainBlock(mon, ctx), lock, scene });
+              const pet = await open.amie(mon, { debug: now.debug, state: now.state, party: now.state.party, awake, trainWhy: trainBlock(mon), lock, scene });
               const into = pet.spin ? spinInto(ctx, mon, pet.spin) : null;
-              const result = into ? { ...pet, evolution: { into, ...await open.evolution(mon, into, species => evolutionMoves(ctx, mon, species)) } } : pet;
+              const result = into ? { ...pet, evolution: { into, ...await open.evolution(mon, into, species => evolutionMoves(ctx, mon, species), ...inStory(ctx)) } } : pet;
 
               const record = recordAction(result);
               if (record) await queue(record, undefined, target, lang);
@@ -720,16 +786,25 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
         }
         case 'fish': {
 
+          let battle = null;
           try {
-            const result = await fish(effect.rod, target);
-            if (result) ui = { ...ui, message: fishMessage(result, lang, namesFor(lang, now.ctx.sim)) };
+            const first = await fishPeek(effect.rod, target);
+            if (first) {
+              const landed = await screens.session(open => open.fishing({ rod: effect.rod, first, cast: () => fishPeek(effect.rod, target),
+                land: hook => fish(effect.rod, target, { expect: hook }) }));
+              battle = landed?.battle ?? null;
+            }
           } catch (error) {
             if (!error?.why) console.warn('[poke-battle] 낚시', error);
-            say(failureText(WHAT.fish, error, lang), true);
+
+            if (error?.why === 'usedUp' && screens.notice) await screens.notice(({ say: words }) => ({ title: words('fish.title'), text: words('fish.usedUp') }));
+            else say(failureText(WHAT.fish, error, lang), true);
           }
-          return void await refresh({ force: true });
+          if (battle) ui = { ...ui, open: false, pick: null, message: null }; // the battle window covers it (as going back to a battle)
+          await refresh({ force: true });
+          if (battle) await openBattle(battle, target);
+          return;
         }
-        case 'fishBattle': return await openBattle(effect.key, target);
         case 'botTravel': {
           try { await botTravel(effect.change, target); } catch (error) { say(failureText(effect.change.clear ? WHAT.botGuide : WHAT.botSetting, error, lang), true); }
           return void await refresh({ force: true });
@@ -784,7 +859,7 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
     let evolution = null;
     try {
       await screens.session(async open => {
-        evolution = { into: plan.evolve, ...await open.evolution(mon, plan.evolve, species => evolutionMoves(ctx, mon, species)) };
+        evolution = { into: plan.evolve, ...await open.evolution(mon, plan.evolve, species => evolutionMoves(ctx, mon, species), ...inStory(ctx)) };
       });
     } finally {
       const action = evolution && levelUpAction(mon, { evolution });
@@ -808,7 +883,7 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
           if (!done.hatched) return;
         }
         for (const move of plan.moves) {
-          const result = await open.learnMove(mon, move, party.map(m => (m.uid === mon.uid ? mon : m)));
+          const result = await open.learnMove(mon, move, party.map(m => (m.uid === mon.uid ? mon : m)), ...inStory(ctx));
           done.moves.push({ move, result });
           if (result.learned) {
             mon = clone(mon);
@@ -816,7 +891,7 @@ export async function startPanel({ doc, read, queueAction, screens, changes = ()
           }
         }
         if (plan.evolve) {
-          const result = await open.evolution(mon, plan.evolve, species => evolutionMoves(ctx, mon, species));
+          const result = await open.evolution(mon, plan.evolve, species => evolutionMoves(ctx, mon, species), ...inStory(ctx));
           done.evolution = { into: plan.evolve, ...result };
         }
       });

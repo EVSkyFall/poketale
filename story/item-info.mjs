@@ -53,15 +53,23 @@ function bitsOf(key, at) {
 
 const MAX_FORME_HOPS = 4;
 
+const SAME = '~';
+
 export function canLearnTm(sim, species, id) {
   const slot = slotOf(id);
   if (!slot) return false;
-  const [kind, , move] = slotsOf(slot.std)[slot.i], key = learnKey(kind, slot.std), bit = moveBit(key, move);
+  const [kind, , move] = slotsOf(slot.std)[slot.i];
+  return learnsIn(sim, learnKey(kind, slot.std), species, move);
+}
+
+function learnsIn(sim, key, species, move) {
+  const bit = moveBit(key, move);
   if (bit === undefined) return false;
   const rows = data.learn[key].rows;
   let s = sim.Dex.species.get(species);
   for (let hop = 0; s?.exists && hop < MAX_FORME_HOPS; hop++) {
     const at = speciesIndex.get(s.id);
+    if (at !== undefined && rows[at] === SAME) return data.learn[key].same.some(other => learnsIn(sim, other, s.id, move));
     if (at !== undefined && rows[at]) {
       const bits = bitsOf(key, at);
       return !!((bits[bit >> 3] >> (bit & 7)) & 1);
