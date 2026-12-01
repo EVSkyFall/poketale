@@ -190,7 +190,7 @@ function makePass(charIndex, chatIndex, chat, character, seq) {
 
     get moved() { return memo('moved', () => importTurn(chat).moved); },
     /** Text -> message index (the bottom one when several have the same text) */
-    get texts() { return memo('texts', () => new Map((chat.message ?? []).map((m, i) => [String(m?.data ?? ''), i]))); },
+    get texts() { return memo('texts', () => new Map((chat.message ?? []).map((m, i) => [acts.rawText(chat, i), i]))); },
 
     has(text) { return this.texts.has(text); },
 
@@ -227,13 +227,18 @@ async function openIndexes() {
 let lastPass = null;
 
 let readSeq = 0;
+const chatAt = async (charIndex, chatIndex) => {
+  const chat = await risuai.getChatFromIndex(charIndex, chatIndex);
+  return chat && acts.putBack(chat);
+};
+
 /** Reads the chat open now afresh. fresh: the bot name too (characterAt) */
 function readPass(at = null, { fresh = false } = {}) {
   const seq = ++readSeq;
   const promise = (async () => {
     const where = at ?? await openIndexes();
     if (!where) return null;
-    const chat = await risuai.getChatFromIndex(where.charIndex, where.chatIndex);
+    const chat = await chatAt(where.charIndex, where.chatIndex);
     if (!chat) return null;
     const pass = makePass(where.charIndex, where.chatIndex, chat, await characterAt(where.charIndex, chat, { fresh }), seq);
     observe(pass.id, chat);
@@ -673,6 +678,7 @@ const handsBack = chat => importTurn(chat).moved && !unreadableChat(chat) && !is
 async function land(found, inLine) {
   if (found.recheck) await recheck(found);
   await hostWrite(() => risuai.setChatToIndex(found.charIndex, found.chatIndex, found.chat));
+  acts.notePlaced(found.chat);
   observe(idOf(found.target), found.chat, { ours: true });
   varsAt = inLine;
   lastPass = Promise.resolve(makePass(found.charIndex, found.chatIndex, found.chat, found.character, ++readSeq));
@@ -742,7 +748,7 @@ const samePrint = (a, b) => a.rest === b.rest && a.messages.length === b.message
   && a.messages.every(([id, text], i) => id === b.messages[i][0] && text === b.messages[i][1]);
 
 async function recheck(found) {
-  const now = await risuai.getChatFromIndex(found.charIndex, found.chatIndex).catch(() => null);
+  const now = await chatAt(found.charIndex, found.chatIndex).catch(() => null);
   const same = !!now && (now.id ?? null) === found.target.chatId;
   if (same && samePrint(chatPrint(now), found.base)) return;
   if (same) observe(idOf(found.target), now);
@@ -851,7 +857,7 @@ async function locate(target) {
     return found;
   };
 
-  const quick = await risuai.getChatFromIndex(target.charIndex, target.chatIndex).catch(() => null);
+  const quick = await chatAt(target.charIndex, target.chatIndex).catch(() => null);
   if (quick && (quick.id ?? null) === target.chatId) {
     const found = await at(target.charIndex, target.chatIndex, quick);
     if (found) return found;
@@ -862,7 +868,7 @@ async function locate(target) {
     if (!character) break;
     if (character.chaId !== target.chaId) continue;
     for (let hi = 0; hi < MAX_CHATS; hi++) {
-      const chat = await risuai.getChatFromIndex(ci, hi).catch(() => null);
+      const chat = await chatAt(ci, hi).catch(() => null);
       if (!chat) break;
       if (chat.id === target.chatId) return at(ci, hi, chat);
     }
@@ -1914,9 +1920,12 @@ async function parsedCbs(text) {
 const sendCtx = lang => storyCtx().catch(error => { showToast(doc, failureNote(WHAT.latest, error, lang)).catch(() => {}); return null; });
 
 async function withLatest(messages, pass) {
-  if (!isOn(pass) || acts.latestTarget(messages, pass.chat) < 0) return messages;
+  const at = isOn(pass) ? acts.latestTarget(messages, pass.chat) : -1;
+  if (at < 0) return messages;
   const ctx = await sendCtx(currentLang(pass.chat));
-  const { latest, line, log, top } = acts.latestPieces(pass.chat, pass.table, { names: dexName, lang: currentLang(pass.chat), commands: commandsOn(settings), ctx });
+  const pieces = acts.latestPieces(pass.chat, pass.table, { names: dexName, lang: currentLang(pass.chat), commands: commandsOn(settings), ctx });
+  const { latest, line, log, top } = pieces;
+  if (!acts.toldAlready(messages[at], pass.chat, latest)) acts.noteTold(pass.chat, pieces); // a retry keeps the log of the first try
   return acts.placeLatest(messages, { chat: pass.chat, latest, line: await parsedCbs(line), log: await parsedCbs(log), top: await parsedCbs(top) });
 }
 
@@ -2095,6 +2104,7 @@ async function pendingFixes(pass) {
   const battle = newChatStart(pass.chat, settings) || chatRulesDue(pass.chat, settings) || optionsBehind(pass.chat, settings);
   return { lore, vars: differ || fills, follow: followMoves(pass), behind: settingsBehind(pass.chat, chatSettings(pass.chat, settings)), battle, world: worldBehind(pass.chat),
     settle: acts.settleQueue({ message: pass.chat.message, scriptstate: { ...pass.chat.scriptstate } }),
+    told: acts.toldDue(pass.chat), placed: acts.tagsBack(pass.chat),
     lost: lostResult(pass.chat, pass.last, pass.table) >= 0, ends: ends.drop.length + ends.add.length > 0,
 
     rekey: rekeyDue(pass) };
@@ -2128,14 +2138,14 @@ function storyEndFailed(pass, key) {
   return !!auto && !canPlay(auto);
 }
 
-const MESSAGE_FIXES = ['follow', 'lost', 'ends', 'handBack', 'rekey'];
+const MESSAGE_FIXES = ['follow', 'lost', 'ends', 'handBack', 'rekey', 'told', 'placed'];
 const needsWrite = (fixes, { messages = true } = {}) => Object.entries(fixes).some(([name, on]) => on && (messages || !MESSAGE_FIXES.includes(name)));
 
 function writeFixes(pass, fixes, { messages = true, attach = null, defer = false, sending = false } = {}) {
   return whenQuiet(pass.target, async found => {
     if (!found) return {};
     let attached;
-    const ctx = messages && fixes.ends ? await storyCtx() : null;
+    const ctx = messages && (fixes.ends || fixes.told) ? await storyCtx() : null;
     const wrote = await writeRecords(found, chat => {
       attached = attach?.(chat);
       if (fixes.battle) { recordNewChatStart(chat, settings); recordChatRulesStart(chat, settings); recordOptions(chat, settings); }
@@ -2148,6 +2158,7 @@ function writeFixes(pass, fixes, { messages = true, attach = null, defer = false
       if (messages) {
         if (fixes.rekey) moveRecords(chat); // first: the fixes below find the records under the keys the blocks have now
         if (fixes.lost || fixes.rekey) restoreResult(chat); // a result lost under the old key shows only once its records are moved
+        if (fixes.told) acts.bindTold(chat, ctx, { salt: `${Date.now()}:${Math.random()}` });
         if (fixes.ends) {
 
           const table = readTable(chat), save = readSave(chat);
@@ -2156,7 +2167,7 @@ function writeFixes(pass, fixes, { messages = true, attach = null, defer = false
         }
         setFollow(chat, battleIn({ id: pass.id, chat }).key);
       }
-    }, { vars: !!(fixes.vars || fixes.lore || (messages && (fixes.lost || fixes.ends || fixes.rekey))) });
+    }, { vars: !!(fixes.vars || fixes.lore || (messages && (fixes.lost || fixes.ends || fixes.rekey || fixes.told))) });
     if (wrote === HELD) await clearDerived(found, { messages });
     return { attached };
   }, { defer, sending });
@@ -2861,8 +2872,8 @@ async function onPrompt(text) {
 
   const plain = !/<\s*pkb/i.test(text) && !(pass.moved && dropTaken(text) !== text);
   const naming = where => ({ names: dexName, lang: currentLang(where.chat), commands: commandsOn(settings) });
-  const prompt = (where, latest, ctx = null, hold = false) => acts.promptText(text, where.chat, where.table, { ...naming(where),
-    guide: settings.oocTrial ? withGuide : null, moved: where.moved, ctx, latest, hold });
+  const prompt = (where, latest, { pieces = null, hold = false } = {}) => acts.promptText(text, where.chat, where.table, { ...naming(where),
+    guide: settings.oocTrial ? withGuide : null, moved: where.moved, latest, pieces, hold });
 
   const only = async where => acts.latestTagIn(where.chat, text, where.table) || (acts.isLatestOnly(where.chat, text) && !(await isGreeting(where, text)));
   const latestFresh = async ({ anyway = false } = {}) => {
@@ -2877,13 +2888,14 @@ async function onPrompt(text) {
     if (out.trim()) return out;
     const fresh = await latestFresh({ anyway: true });
     const pieces = fresh ? acts.latestPieces(fresh.chat, fresh.table, { ...naming(fresh), ctx: await sendCtx(currentLang(fresh.chat)) }) : null;
-    return pieces?.line || pieces?.log || pieces?.top ? prompt(fresh, 'request', null, true) : plain ? undefined : out;
+    return pieces?.line || pieces?.log || pieces?.top ? prompt(fresh, 'request', { hold: true }) : plain ? undefined : out;
   }
   const fresh = await latestFresh();
   if (fresh) {
-    const ctx = await sendCtx(currentLang(fresh.chat));
-    if (!plain || acts.readQueue(fresh.chat).actions.length) return prompt(fresh, 'attach', ctx);
-    const { log, top } = acts.latestPieces(fresh.chat, fresh.table, { names: dexName, lang: currentLang(fresh.chat), ctx });
+    const pieces = acts.latestPieces(fresh.chat, fresh.table, { ...naming(fresh), ctx: await sendCtx(currentLang(fresh.chat)) });
+    acts.noteTold(fresh.chat, pieces);
+    if (!plain || acts.readQueue(fresh.chat).actions.length) return prompt(fresh, 'attach', { pieces });
+    const { log, top } = pieces;
     return log || top ? [top, text.replace(/\s+$/, ''), log].filter(Boolean).join('\n') : undefined;
   }
   return plain ? undefined : prompt(pass, null);

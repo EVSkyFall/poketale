@@ -1,4 +1,4 @@
-import { findBlocks, findTags, parseChange, hashKey, stripForPrompt, messageId, hasBlocks, readsBlockEdges } from './blocks.mjs';
+import { findBlocks, findTags, parseChange, hashKey, stripForPrompt, messageId, hasBlocks, readsBlockEdges, MARK_RE, TAG_RE } from './blocks.mjs';
 import { readTable, writeTable, computeState, isReflected, heldChanges, changeAt, applyOps, findMon, hpPercentOf, movePp, toID, hatchedParty, storyTick, isEgg, stateFormat, liveActions,
   labSet, rngFor, ownTime } from './state.mjs';
 import { pointsOf } from './points.mjs';
@@ -56,6 +56,101 @@ export function writeQueue(chat, queue) {
   else delete chat.scriptstate[QUEUE_VAR];
 }
 
+// A reply: not a bubble left empty (or with thoughts or marks alone) by a stopped request, nor one that holds RisuAI's errors alone
+const replyText = text => text.replace(/<\s*(thoughts|think)\s*>[\s\S]*?(?:<\s*\/\s*\1\s*>|$)/gi, '').replace(/```risuerror\n(?:(?!```)[\s\S])*```/g, '').replace(MARK_RE, '').replace(TAG_RE, '');
+const isReply = m => !!m && m.role !== 'user' && !!replyText(String(m.data ?? '')).trim();
+const hasReply = (chat, index) => (chat?.message ?? []).slice(index + 1).some(isReply);
+// The reply a message got: the first one under it, before the user's next message
+const replyTo = (chat, index) => {
+  const next = (chat?.message ?? []).slice(index + 1).find(m => m?.role === 'user' || isReply(m));
+  return next && next.role !== 'user' ? next : null;
+};
+// Whether it was asked for after a time: one the reader went back to (a reroll taken back) was not. `bubble`: one without a reply that the request went on from
+const answered = (chat, index, time, bubble = null) => {
+  const reply = replyTo(chat, index);
+  return !!reply && (reply.time >= time || (bubble !== null && reply.chatId === bubble));
+};
+
+// What the last request of a message told of the queue: message -> ids of the actions and when each was told first. In memory: after a reload it is as if not known
+const toldIn = new Map();
+const requestAt = new Map(); // chat -> when its last request was built
+const toldKey = (chat, m) => (typeof m?.chatId === 'string' ? `${chat.id ?? ''}|${m.chatId}` : null);
+
+const toldRows = chat => (toldIn.size ? chat?.message ?? [] : []).flatMap((m, index) => {
+  const key = toldKey(chat, m);
+  return toldIn.has(key) ? [{ key, index, ...toldIn.get(key) }] : [];
+});
+
+/** Queued actions told with a message that has its reply: id -> the message's index */
+const toldBefore = chat => new Map(toldRows(chat).flatMap(({ index, ids, bubble }) => [...ids].flatMap(([id, time]) => (answered(chat, index, time, bubble) ? [[id, index]] : []))));
+
+const toldNow = chat => new Set(toldRows(chat).flatMap(({ ids }) => [...ids.keys()]));
+
+/** Notes what a request tells (latestPieces) */
+export function noteTold(chat, { latest, open, ids }, now = Date.now()) {
+  const key = toldKey(chat, chat?.message?.[latest]);
+  requestAt.set(chat?.id ?? '', now);
+  if (!open || !key) return;
+  // also one a send has in its tag: deleted before that is settled, it is in the queue again
+  const stored = new Set((readQueueRaw(chat).value?.actions ?? []).map(a => a.id)), was = toldIn.get(key)?.ids;
+  for (const row of toldRows(chat)) if (![...row.ids].some(([id, time]) => stored.has(id) && answered(chat, row.index, time, row.bubble))) toldIn.delete(row.key);
+  const last = chat.message.at(-1); // what a Continue goes on from
+  if (ids.length) toldIn.set(key, { ids: new Map(ids.map(id => [id, was?.get(id) ?? now])), bubble: (last.role !== 'user' && last.chatId) || null });
+}
+
+// Tags put on a message already in the chat: RisuAI puts back the messages it took when a send started, and a tag put on one meanwhile goes with them.
+// In memory, until the user's next message came after that with the tag still there
+const placed = new Map();
+const placing = new WeakMap(); // in a chat that is not written yet
+
+function placeTag(chat, message, tag) {
+  putTag(message, tag);
+  const key = toldKey(chat, message);
+  if (key) placing.set(chat, [...placing.get(chat) ?? [], [key, tag]]);
+}
+
+const backIn = new WeakMap();
+/** Whether putBack put a tag back in this copy of a chat: it is not written yet */
+export const tagsBack = chat => backIn.has(chat);
+/** A message's text as it is in RisuAI */
+export const rawText = (chat, index) => backIn.get(chat)?.get(index) ?? String(chat?.message?.[index]?.data ?? '');
+
+const placedIn = chat => (placed.size ? chat?.message ?? [] : []).flatMap((m, index) => {
+  const key = toldKey(chat, m), row = placed.get(key);
+  if (!row) return [];
+  const here = new Set(findTags(m.data ?? '').map(t => t.key));
+  return [{ key, m, index, row, gone: [...row.tags].filter(tag => !here.has(tag)) }];
+});
+
+/** Puts tags that went in this way back, in a chat just read */
+export function putBack(chat) {
+  const rows = placedIn(chat);
+  if (!rows.length) return chat;
+  const { acts } = readTable(chat);
+  for (const { key, m, index, row, gone } of rows) {
+    const raw = String(m.data ?? '');
+    for (const tag of gone) {
+      if (!acts?.[tag]) { row.tags.delete(tag); continue; }
+      putTag(m, tag);
+      backIn.set(chat, (backIn.get(chat) ?? new Map()).set(index, raw));
+    }
+    const last = row.last ? chat.message.findIndex(one => one?.chatId === row.last) : -1;
+    if (!row.tags.size || (!gone.length && chat.message.slice(Math.max(index, last) + 1).some(one => one?.role === 'user'))) placed.delete(key);
+  }
+  return chat;
+}
+
+/** After a chat was written: a tag the plugin took out itself stays out */
+export function notePlaced(chat) {
+  const last = chat?.message?.findLast(m => m?.role === 'user')?.chatId ?? null;
+  for (const { key, row, index, gone } of placedIn(chat)) {
+    for (const tag of gone) row.tags.delete(tag);
+    if (!row.tags.size) placed.delete(key); else if (backIn.get(chat)?.has(index)) row.last = last;
+  }
+  for (const [key, tag] of placing.get(chat) ?? []) placed.set(key, { tags: (placed.get(key)?.tags ?? new Set()).add(tag), last });
+  placing.delete(chat);
+  backIn.delete(chat);
+}
 const tagsInChat = chat => new Set((chat?.message ?? []).flatMap(m => findTags(m?.data ?? '').map(t => t.key)));
 
 export function runAction(state, action, ctx, { normalize = false } = {}) {
@@ -124,6 +219,12 @@ export function pendingState(chat, ctx, { uptoIndex, survey } = {}) {
   return { state: cur, base: state, table, errors, changed, added, holds, status, imported };
 }
 
+// Ids of the queued actions that fail now (the item one used went with a reply taken back, say)
+function failing({ added, holds }) {
+  const held = new Set(holds);
+  return new Set(added.filter(action => !held.has(action)).map(action => action.id));
+}
+
 const actionRecord = ({ id, type, at, item, ops, in: holder }) => ({ id, type, at, ...(item ? { item } : {}), ops, ...(holder ? { in: holder } : {}) });
 
 export function heldRecords(chat, holds) {
@@ -150,7 +251,7 @@ export function queueAction(chat, ctx, input, { now = Date.now(), salt = '' } = 
   action.events = result.events;
   const messages = chat.message ?? [];
   if (!queue.actions.length) queue.since = { chatId: messages.at(-1)?.chatId ?? null, count: messages.length };
-  const { actions, state } = netQueue([...queue.actions, action], pending, at, result.state, { seed: `${now}:${salt}`, now });
+  const { actions, state } = netQueue([...queue.actions, action], pending, at, result.state, { seed: `${now}:${salt}`, now, told: toldNow(chat) });
   writeQueue(chat, { ...queue, actions });
   const was = new Set(queue.actions.map(a => a.id));
   return { action: actions.find(a => !was.has(a.id)) ?? null, state };
@@ -256,7 +357,7 @@ function netQueue(actions, pending, at, final, fresh) {
   if (!aspect) return kept;
   const added = new Set(pending.added.map(action => action.id));
   const counts = action => added.has(action.id) && !pending.imported.has(action.id);
-  const first = actions.slice(0, -1).findLastIndex(action => action.sent || !counts(action)) + 1;
+  const first = actions.slice(0, -1).findLastIndex(action => action.sent || fresh.told.has(action.id) || !counts(action)) + 1;
 
   let start = pending.base;
   for (const action of actions.slice(0, first)) if (counts(action)) start = runAction(start, action, at).state;
@@ -310,34 +411,97 @@ const shopNet = action => {
   return got - spent;
 };
 
-export function shopBalance(chat, { upto, survey } = {}) {
+// Actions told with another message than the one that holds their tag: id -> its index
+function toldElsewhere(chat) {
+  const messages = chat?.message ?? [], { acts } = readTable(chat), out = new Map();
+  if (!Object.values(acts ?? {}).some(acted => acted?.told || Number.isFinite(acted?.time))) return out;
+  messages.forEach((m, index) => {
+    for (const { key } of findTags(m?.data ?? '')) {
+      const acted = acts[key];
+      for (const [id, chatId] of Object.entries(acted?.told ?? {})) {
+        const at = messages.findIndex(one => one?.chatId === chatId);
+        if (at >= 0) out.set(id, at);
+      }
+      if (!unheard(chat, index, acted)) continue;
+      const reply = messages.findIndex((one, i) => i > index && isReply(one)), next = messages.findIndex((one, i) => i > reply && one?.role === 'user');
+      for (const action of acted.actions ?? []) out.set(action.id, next < 0 ? messages.length : next);
+    }
+  });
+  return out;
+}
+
+// What was told with a message, but not to the reply it has now (one the reader went back to): told with the next message
+function unheard(chat, index, acted) {
+  if (!Number.isFinite(acted?.time)) return false;
+  const reply = (chat?.message ?? []).slice(index + 1).find(isReply);
+  return !!reply && !(reply.time >= acted.time);
+}
+
+export function shopBalance(chat, { upto, survey, unsent: given = null } = {}) {
   const base = statusMoneyAt(chat, upto ?? Infinity);
   if (!base) return null;
-  const queue = readQueue(chat);
-  const unsent = upto === undefined || nextOwnMessage(chat, queue) === upto ? queue.actions : [];
+  const queue = readQueue(chat), before = toldBefore(chat);
+  const unsent = (given ?? (upto === undefined || nextOwnMessage(chat, queue) === upto ? queue.actions : [])).filter(action => !before.has(action.id));
   const queued = new Set(queue.actions.map(action => action.id));
+  const told = toldElsewhere(chat);
   let net = unsent.reduce((sum, action) => sum + shopNet(action), 0);
-  for (const [id, { action, told, at }] of liveActions(chat, { uptoIndex: upto, survey })) {
+  for (const action of queue.actions) if (before.get(action.id) > base.index && before.get(action.id) <= (upto ?? Infinity)) net += shopNet(action);
+  for (const [id, { action, told: tagged, at }] of liveActions(chat, { uptoIndex: upto, survey })) {
     if (queued.has(id)) continue; // not sent yet: with the unsent ones (above)
-    if (told !== null ? told > base.index : at >= 2 * base.index) net += shopNet(action);
+    const here = told.get(id) ?? tagged;
+    if (here !== null ? here > base.index : at >= 2 * base.index) net += shopNet(action);
   }
   return base.money + net;
 }
 
-export function attachQueue(chat, ctx, { salt = '', uptoIndex } = {}) {
-  const queue = readQueue(chat);
-  if (!queue.actions.length) return null;
-  const { state, table, errors } = pendingState(chat, ctx, { uptoIndex });
-  const tag = hashKey(`acts:${JSON.stringify(queue.since)}:${queue.actions.map(a => a.id).join(',')}:${salt}`);
+// When a send put the queue in its tag
+const sentAt = new Map();
+
+/** Puts the queued actions (or those of `ids`, told at `time`) in a tag */
+export function attachQueue(chat, ctx, { salt = '', uptoIndex, ids = null, time = null } = {}) {
+  const queue = readQueue(chat), before = new Map(ids ? [] : [...toldBefore(chat)].filter(([, index]) => index !== uptoIndex));
+  const sent = ids ? queue.actions.filter(a => ids.has(a.id)) : queue.actions;
+  if (!sent.length) return null;
+  const alone = { ...chat, scriptstate: { ...chat.scriptstate } };
+  writeQueue(alone, { ...queue, actions: sent });
+  const pending = pendingState(alone, ctx, { uptoIndex }), { state, table, errors } = pending, fails = failing(pending);
+  const tag = hashKey(`acts:${JSON.stringify(queue.since)}:${sent.map(a => a.id).join(',')}:${salt}`);
+  const tell = sent.filter(a => !before.has(a.id) && !fails.has(a.id));
   table.snaps[tag] = withItemTags(state);
   table.acts = { ...table.acts, [tag]: {
-    events: queue.actions.flatMap(a => a.events ?? []), errors,
+    events: sent.flatMap(a => a.events ?? []), errors,
+    ...(tell.length < sent.length ? { tell: tell.flatMap(a => a.events ?? []) } : {}), // the AI is not told what it was told before, nor what fails
+    ...(sent.some(a => before.has(a.id)) ? { told: Object.fromEntries(sent.flatMap(a => (before.has(a.id) ? [[a.id, chat.message[before.get(a.id)].chatId]] : []))) } : {}),
+    ...(time !== null ? { time } : {}),
 
-    v: 2, actions: queue.actions.map(actionRecord),
+    v: 2, actions: sent.map(actionRecord),
   } };
   writeTable(chat, table);
-  writeQueue(chat, { ...queue, actions: queue.actions.map(a => ({ ...a, sent: tag })) });
+  writeQueue(chat, { ...queue, actions: queue.actions.map(a => (sent.includes(a) ? { ...a, sent: tag } : a)) });
+  if (!ids) sentAt.set(tag, Date.now());
   return tag;
+}
+
+const putTag = (message, tag) => { message.data = `${String(message.data ?? '').replace(/\s+$/, '')}\n${tagText(tag)}`; };
+
+// What to put on the messages it was told with: their replies are in. Not an action a send has in its tag that is still under way (no request since)
+function tellings(chat) {
+  const queue = new Map(readQueue(chat).actions.map(a => [a.id, a]));
+  const under = id => sentAt.get(queue.get(id).sent) > (requestAt.get(chat?.id ?? '') ?? 0);
+  return toldRows(chat).flatMap(({ index, ids, bubble }) => {
+    const due = [...ids].filter(([id, time]) => queue.has(id) && answered(chat, index, time, bubble) && !under(id));
+    return [...new Set(due.map(([, time]) => time))].map(time => ({ index, time: answered(chat, index, time) ? time : null, ids: new Set(due.filter(([, at]) => at === time).map(([id]) => id)) }));
+  });
+}
+
+export const toldDue = chat => tellings(chat).length > 0;
+
+/** Puts what a message's request told on that message, once its reply is in */
+export function bindTold(chat, ctx, { salt = '' } = {}) {
+  for (const { index, time, ids } of tellings(chat)) {
+    const tag = attachQueue(chat, ctx, { salt: `${salt}:${index}:${time}`, uptoIndex: index, ids, time });
+    if (tag) placeTag(chat, chat.message[index], tag);
+  }
 }
 
 export function nextOwnMessage(chat, queue = readQueue(chat), table = null) {
@@ -353,12 +517,12 @@ export function nextOwnMessage(chat, queue = readQueue(chat), table = null) {
 }
 
 export function adoptQueue(chat, ctx, { salt = '' } = {}) {
+  bindTold(chat, ctx, { salt });
   const index = nextOwnMessage(chat);
   if (index < 0) return -1;
   const tag = attachQueue(chat, ctx, { salt, uptoIndex: index });
   if (!tag) return -1;
-  const message = chat.message[index];
-  message.data = `${String(message.data ?? '').replace(/\s+$/, '')}\n${tagText(tag)}`;
+  placeTag(chat, chat.message[index], tag);
   return index;
 }
 
@@ -620,13 +784,13 @@ export function passingIn(chat, ctx, index) {
   return storyTick(state, messageId(message, index), foldCtxAt(chat, ctx)(index)).events;
 }
 
-export function passingTold(chat, ctx, index) {
+export function passingTold(chat, ctx, index, start = index) {
   const messages = chat?.message ?? [];
   if (!ctx || !(index >= 0)) return [];
   try {
-    const from = messages.findLastIndex((m, i) => i < index && m?.role === 'user') + 1;
+    const from = messages.findLastIndex((m, i) => i < start && m?.role === 'user') + 1;
     const events = [];
-    for (let i = from; i < index; i++) events.push(...passingIn(chat, ctx, i));
+    for (let i = from; i < index; i++) if (messages[i]?.role !== 'user') events.push(...passingIn(chat, ctx, i));
     return events.filter(e => e?.kind === 'egg' || e?.kind === 'hatch');
   } catch (error) {
     console.warn('[poke-battle] story passing left out of <pkb-log>', error);
@@ -637,21 +801,22 @@ export function passingTold(chat, ctx, index) {
 export function isLatestOwn(chat, text) {
   const messages = chat?.message ?? [];
   const latest = messages.findLastIndex(m => m?.role === 'user');
-  return latest >= 0 && String(messages[latest].data ?? '') === String(text ?? '');
+  return latest >= 0 && rawText(chat, latest) === String(text ?? '');
 }
 
 export function latestTagIn(chat, text, table) {
   const messages = chat?.message ?? [];
   const latest = messages.findLastIndex(m => m?.role === 'user');
   if (latest < 0) return false;
-  return findTags(String(text ?? '')).some(t => table?.acts?.[t.key]
-    && messages.every((m, i) => String(m?.data ?? '').includes(tagText(t.key)) === (i === latest)));
+  const onlyThere = piece => messages.every((m, i) => String(m?.data ?? '').includes(piece) === (i === latest));
+  return findTags(String(text ?? '')).some(t => table?.acts?.[t.key] && onlyThere(tagText(t.key)))
+    || findOocs(text).some(ooc => ooc.info.mark && onlyThere(` mark="${ooc.info.mark}"`));
 }
 
 export function isLatestOnly(chat, text) {
   if (!isLatestOwn(chat, text)) return false;
   const all = String(text ?? '');
-  return (chat?.message ?? []).filter(m => String(m?.data ?? '') === all).length === 1;
+  return (chat?.message ?? []).filter((m, i) => rawText(chat, i) === all).length === 1;
 }
 
 // -- Text sent to the AI -----------------------------
@@ -704,36 +869,59 @@ function zonePromptOf(chat, table) {
   return zone;
 }
 
+// Queued actions the request tells: all not told with an earlier message; under a reply, those told with this one
+function queuedHere(chat, table, ctx, latest, open) {
+  const { actions } = readQueue(chat);
+  if (!actions.length) return [];
+  const before = toldBefore(chat), toldHere = open ? [] : actions.filter(a => before.get(a.id) === latest);
+  if (toldHere.length) return toldHere;
+  const here = open || nextOwnMessage(chat, readQueue(chat), table) === latest ? actions.filter(a => !before.has(a.id)) : [];
+  if (!ctx || !here.length) return here;
+  try {
+    const fails = failing(pendingState(chat, ctx));
+    return here.filter(a => !fails.has(a.id));
+  } catch (error) {
+    console.warn('[poke-battle] queued actions told unchecked', error);
+    return here;
+  }
+}
+
 export function latestPieces(chat, table, { names = null, lang = 'ko', commands: taking = false, ctx = null } = {}) {
   const messages = chat?.message ?? [];
   const latest = messages.findLastIndex(m => m?.role === 'user');
-  if (latest < 0) return { latest, line: null, log: '', top: '' };
+  if (latest < 0) return { latest, line: null, log: '', top: '', ids: [], open: false };
+  const open = !hasReply(chat, latest);
+  const reply = messages.findLastIndex((m, i) => i < latest && isReply(m));
+  const start = messages.findIndex((m, i) => i > reply && m?.role === 'user'); // what was done before any of the messages since the last reply is told with the latest
   const commands = taking ? commandsIn(messages[latest], latest, rulesAt(chat)(latest)) : [];
   const line = commands.length ? answeredLine(commands.every(block => block.own)) : null;
-  const own = findTags(String(messages[latest].data ?? '')).filter(t => table?.acts?.[t.key]);
-  let events = [];
-  if (own.length) events = own.flatMap(t => table.acts[t.key].events ?? []);
-  else if (nextOwnMessage(chat, readQueue(chat), table) === latest) events = readQueue(chat).actions.flatMap(a => a.events ?? []);
-  if (ctx) events = [...passingTold(chat, ctx, latest), ...events];
+  const tags = (from, to) => messages.slice(from, to).flatMap((m, i) => (m?.role === 'user' ? findTags(String(m.data ?? '')).filter(t => table?.acts?.[t.key]).map(t => ({ ...t, index: from + i })) : []));
+  const asked = messages.findLastIndex((m, i) => i < reply && m?.role === 'user');
+  const earlier = asked < 0 ? [] : tags(messages.findLastIndex((m, i) => i < asked && isReply(m)) + 1, asked + 1).filter(t => unheard(chat, t.index, table.acts[t.key]));
+  // Under such a reply, what it was not asked for with is told with the next message only
+  const own = [...earlier, ...tags(start, latest + 1).filter(t => open || !unheard(chat, t.index, table.acts[t.key]))];
+  const queued = queuedHere(chat, table, ctx, latest, open);
+  let events = [...own.flatMap(t => table.acts[t.key].tell ?? table.acts[t.key].events ?? []), ...queued.flatMap(a => a.events ?? [])];
+  if (ctx) events = [...passingTold(chat, ctx, latest, start), ...events];
 
   const zone = zonePromptOf(chat, table);
-  const split = zone.afterSend(zone.withOutcomes(events), { latest, prev: messages.findLastIndex((m, i) => i < latest && m?.role === 'user') });
+  const split = zone.afterSend(zone.withOutcomes(events), { latest, prev: messages.findLastIndex((m, i) => i < start && m?.role === 'user') });
   events = split.now;
   const shop = events.filter(e => e?.kind === 'shop');
-  const after = shop.length ? shopBalance(chat, { upto: latest }) : null;
+  const after = shop.length ? shopBalance(chat, { upto: latest, unsent: queued }) : null;
   const money = after === null ? null : after - shop.reduce((sum, e) => sum + (e.got ?? 0) - (e.spent ?? 0), 0);
-  return { latest, line, log: pkbLog(events, { lang, en: names, money }), top: zoneAfterLog(split.after, { lang, en: names }) };
+  return { latest, line, log: pkbLog(events, { lang, en: names, money }), top: zoneAfterLog(split.after, { lang, en: names }), ids: queued.map(a => a.id), open };
 }
 
 const HOLD = String.fromCharCode(0xE001);
 
 export const heldIn = messages => Array.isArray(messages) && messages.some(m => typeof m?.content === 'string' && m.content.includes(HOLD));
 
-export function promptText(text, chat, table, { names = null, lang = 'ko', guide = null, commands: taking = false, moved = false, ctx = null, latest: mode, hold = false } = {}) {
+export function promptText(text, chat, table, { names = null, lang = 'ko', guide = null, commands: taking = false, moved = false, ctx = null, latest: mode, hold = false, pieces: given = null } = {}) {
   const messages = chat?.message ?? [];
   let out = String(text ?? '');
   if (mode === undefined) mode = latestTagIn(chat, out, table) || isLatestOnly(chat, out) ? 'attach' : null;
-  const pieces = mode === 'attach' ? latestPieces(chat, table, { names, lang, commands: taking, ctx }) : null;
+  const pieces = mode === 'attach' ? given ?? latestPieces(chat, table, { names, lang, commands: taking, ctx }) : null;
   const line = pieces?.line ?? null;
   let slot = mode === 'request' ? taking && /<\s*pkb-act\b/i.test(out) : !!line;
   const covered = coveredIn(chat);
@@ -765,11 +953,15 @@ const MARKS = new RegExp(`[${END_SLOT}${HOLD}]`, 'g');
 const count = (text, part) => text.split(part).length - 1;
 const joined = (...parts) => parts.filter(p => p.trim()).join('\n');
 
+// A log put in by an earlier try of the same request
+const hasLog = (text, raw) => count(text, '<pkb-log>') > count(raw, '<pkb-log>');
+export const toldAlready = (message, chat, latest) => hasLog(String(message?.content ?? ''), String(chat?.message?.[latest]?.data ?? ''));
+
 function withPieces(text, { line, log, top }, raw) {
   // held: nothing else was left of the text, so the pieces take its place
   if (text.includes(HOLD)) return text.replace(HOLD, () => [top, line ? `(OOC: ${line})` : '', log].filter(Boolean).join('\n'));
 
-  const earlier = count(text, '<pkb-log>') > count(raw, '<pkb-log>');
+  const earlier = hasLog(text, raw);
   let out = text;
   if (line && !out.includes(line)) out = out.includes(END_SLOT) ? out.replace(END_SLOT, () => `\n${line}`) : joined(out, `(OOC: ${line})`);
   if (log && !earlier && !out.includes(log)) out = joined(out, log);
