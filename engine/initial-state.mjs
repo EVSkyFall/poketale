@@ -1,5 +1,5 @@
 import { applyPpUps, ppUpCount } from './pp.mjs';
-import { injectStatus, restoreSpread } from './showdown-compat.mjs';
+import { injectStatus, openHeld, restoreSpread } from './showdown-compat.mjs';
 import { STATS } from './mon.mjs';
 
 export function installInitialState(sim, battle, seats, sets) {
@@ -48,6 +48,7 @@ function applyInitialState(sim, side, team, sets) {
 		if (member.heldCustom) pokemon.m.heldCustom = member.heldCustom;
 		if (member.noTera) pokemon.m.noTera = true;
 		if (member.dynamaxAce) pokemon.m.dynamaxAce = true;
+		if (member.heldGimmick) { pokemon.m.heldGimmick = member.heldGimmick; openHeld(pokemon); }
 		if (member.evolveLocked === true) pokemon.m.evolveLocked = true;
 
 		applyPpUps(side.battle, pokemon, member.ppUps);

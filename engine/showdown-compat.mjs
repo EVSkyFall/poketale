@@ -227,31 +227,36 @@ export function blockDynamax(battle) {
 	eachSide(battle, 'dynamaxBlocked', side => { if (!Object.hasOwn(side, 'canDynamaxNow')) side.canDynamaxNow = () => false; });
 }
 
+// What a Trainer's Pokemon holds works also where the battle leaves the gimmick out (story/gimmicks.mjs heldGimmick)
+const holds = (pokemon, gimmick) => pokemon?.m?.heldGimmick === gimmick;
+const unlessHeld = (gimmick, original, none) => Object.assign(function (pokemon) { return holds(pokemon, gimmick) ? original.call(this, pokemon) : none; }, { blocked: true });
+
+export function openHeld(pokemon) {
+	const { actions } = pokemon.battle;
+	for (const name of ['canMegaEvo', 'canMegaEvoX', 'canMegaEvoY', 'canUltraBurst']) if (pokemon[name] === null && actions[name]?.blocked) pokemon[name] = actions[name](pokemon);
+	if (pokemon.canMegaEvo) pokemon.canTerastallize = null; // as the engine has it where Mega Evolution is open
+}
+
 export function blockZMoves(battle) {
 	const { actions } = battle;
 	if (actions.canZMove.blocked) return;
 	const getZMove = actions.getZMove;
-	const canZMove = () => undefined;
-	canZMove.blocked = true;
-	actions.canZMove = canZMove;
+	actions.canZMove = unlessHeld('z', actions.canZMove, undefined);
 	actions.getZMove = function (move, pokemon, skipChecks) {
-		return skipChecks ? getZMove.call(this, move, pokemon, skipChecks) : undefined;
+		return skipChecks || holds(pokemon, 'z') ? getZMove.call(this, move, pokemon, skipChecks) : undefined;
 	};
 }
 
 export function blockUltraBurst(battle) {
 	const { actions } = battle;
 	if (actions.canUltraBurst.blocked) return;
-	const canUltraBurst = () => null;
-	canUltraBurst.blocked = true;
-	actions.canUltraBurst = canUltraBurst;
+	actions.canUltraBurst = unlessHeld('z', actions.canUltraBurst, null);
 }
 
 export function blockMegaEvo(battle) {
 	const { actions } = battle;
 	if (actions.canMegaEvo?.blocked) return;
-	const none = Object.assign(() => null, { blocked: true });
-	for (const name of ['canMegaEvo', 'canMegaEvoX', 'canMegaEvoY']) if (actions[name]) actions[name] = none;
+	for (const name of ['canMegaEvo', 'canMegaEvoX', 'canMegaEvoY']) if (actions[name]) actions[name] = unlessHeld('mega', actions[name], null);
 }
 
 export function blockTerastallize(battle) {

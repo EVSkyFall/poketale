@@ -73,6 +73,13 @@ function megaReady(dex, set, rule = null) {
   return rayquazaIn(rule) && !!rayquazaMega(dex, battleOnlyBase(dex, dex.species.get(set.species)), (set.moves ?? []).map(toID), dex.items.get(set.item ?? ''));
 }
 
+/** The gimmick of the item the story wrote on a Trainer's Pokemon: it may use it whatever the settings (engine/showdown-compat.mjs openHeld, ai/index.js) */
+export function heldGimmick(dex, set, rule = null) {
+  const item = dex.items.get(set.item ?? '');
+  const gimmick = item.megaStone ? 'mega' : item.zMove ? 'z' : null;
+  return gimmick && engineHas(rule, gimmick) ? gimmick : null;
+}
+
 function seeded(seed, uid, n) {
   return seededIndex(`${seed ?? ''}|${uid}`, n);
 }

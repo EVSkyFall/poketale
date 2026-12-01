@@ -1,6 +1,6 @@
 import { createNamer, STATUS_EN, nicknamed, sceneLines, trainerName, secondName, partnerName, battleKind } from './ai-names.mjs';
 import { collidingPositions } from './blocks.mjs';
-import { genHas, ruleGen } from '../engine/generation.mjs';
+import { genHas, engineHas, ruleGen } from '../engine/generation.mjs';
 
 // Why the battle could not take a command (director/plan.js reasons) - after "But it failed!"
 const WHY = {
@@ -101,7 +101,8 @@ const auxItemLine = tools => `${storyItemRule(tools)}\n`;
 
 const SINGLE_ACTIONS = 'a move by its official English name from the [{{user}}\'s Pokémon] line, "switch <Pokémon>", "item <item>" or "run"';
 
-export const genLineRows = gen => `- Battles in this story follow Generation ${gen} rules, so Battle Blocks use only the Pokémon, moves and items that had appeared by Generation ${gen}.`;
+export const genLineRows = gen => `- Battles in this story follow Generation ${gen} rules, so Battle Blocks normally use only the Pokémon, moves and items that had appeared by Generation ${gen}. When the story or roleplay calls for a Pokémon or item from another generation, use it.${engineHas(gen, 'mega')
+  ? ' This includes Mega Evolution and Z-Moves: when the story gives a Trainer one, write the Mega Stone or Z-Crystal as the Pokémon\'s item. Ordinary Trainers do not have them.' : ''}`;
 
 const GIMMICK_PARTS = Object.freeze({ tera: ['Terastallize', 'tera'], mega: ['Mega Evolve', 'mega'], z: ['use a Z-Move', 'z'], ultra: ['Ultra Burst', 'ultra'],
   dynamax: ['Dynamax', 'dynamax'] });

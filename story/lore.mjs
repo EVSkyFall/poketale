@@ -348,7 +348,7 @@ export const BATTLE_ENTRY_OTHER = withScene(BATTLE_ENTRY_OTHER_010, 'BATTLE_ENTR
 
 const BATTLE_ENTRY_SCENE = withScene(REGIONED, 'BATTLE_ENTRY_SCENE');
 
-export const genLine = gen => `- Battles in this story follow Generation ${gen} rules, so Battle Blocks use only the Pokémon, moves, items and battle gimmicks that generation has.`;
+export const genLine = gen => `- Battles in this story follow Generation ${gen} rules, so Battle Blocks normally use only the Pokémon, moves, items and battle gimmicks that generation has. When the story or roleplay calls for a Pokémon or item from another generation, use it.`;
 
 export { genLineRows };
 const rowsLines = gen => genLineRows(gen);

@@ -336,7 +336,8 @@ function seatOf(ctx, i, turn) {
 
     if (ctx.raid && seat.max) { seat.raid = true; seat.max = raidMaxRoll(ctx, seat); }
 
-    if (!seat.gimmick && !turn.zUsed && active?.canZMove && ctx.opts.z && ctx.opts.trainer && !twinSeat(ctx.liveSide)?.zMoveUsed) seat.zMoves = active.canZMove;
+    const z = ctx.opts.z || ctx.liveSide.active[i]?.m.heldGimmick === 'z';
+    if (!seat.gimmick && !turn.zUsed && active?.canZMove && z && ctx.opts.trainer && !twinSeat(ctx.liveSide)?.zMoveUsed) seat.zMoves = active.canZMove;
     seats[i] = seat;
   }
   return seats[i];
@@ -672,8 +673,9 @@ function chooseByLookahead(ctx, seat) {
 function chooseGimmick(active, livePokemon, liveSide, opts) {
   if (!active) return '';
   const twin = twinSeat(liveSide);
-  if (active.canMegaEvo && opts.mega && !twin?.pokemon.some(p => p.species.isMega)) return 'mega';
-  if (active.canUltraBurst && opts.z && opts.trainer && !twin?.pokemon.some(p => p.species.name === 'Necrozma-Ultra')) return 'ultra';
+  const held = livePokemon?.m.heldGimmick; // an item the story gave it is used beside the side's gimmick (story/gimmicks.mjs)
+  if (active.canMegaEvo && (opts.mega || held === 'mega') && !twin?.pokemon.some(p => p.species.isMega)) return 'mega';
+  if (active.canUltraBurst && (opts.z || held === 'z') && opts.trainer && !twin?.pokemon.some(p => p.species.name === 'Necrozma-Ultra')) return 'ultra';
   if (!active.canTerastallize || !opts.trainer || opts.tera === 'never' || twin?.pokemon.some(p => p.terastallized)) return '';
   if (opts.tera === 'first') return 'terastallize';
 

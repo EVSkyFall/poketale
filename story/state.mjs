@@ -14,7 +14,7 @@ import { isCustomItem, itemId, customInfo, addCustomItem, tidyCustomItems, story
 import { TOOL_EFFECTS, ownerMonOf } from './tools.mjs';
 import { PARTY_MAX, MAX_LEVEL, MAX_MOVES, MAX_IV, EV_STAT_MAX, EV_TOTAL_MAX, OT_NAME_MAX, BOX_NAME_MAX, PLAYER_NAME } from './rules.mjs';
 import { bossBgm, personalName } from './named.mjs';
-import { foeGimmicks as foeGimmicksOf, dynamaxHere, gimmicksFor } from './gimmicks.mjs';
+import { foeGimmicks as foeGimmicksOf, dynamaxHere, gimmicksFor, heldGimmick } from './gimmicks.mjs';
 import { outcomeOf } from './outcome.mjs';
 import { opponentPicture, foePartnerPicture } from './trainer-look.mjs';
 import { readStored, isRecord } from './stored.mjs';
@@ -2078,6 +2078,13 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
   const apart = rows && rowsApart(ctx.battleRule, ruleValues(ctx));
 
   const rowRule = champions ? 'champions' : ctx.formGen ?? DEFAULT_GEN;
+
+  if (rows) {
+    for (const member of [...(battle.wild ? [] : [...p2, ...(foePartner?.team ?? [])]), ...(partner?.team ?? [])]) {
+      const held = heldGimmick(sim.Dex, member.set, rowRule);
+      if (held) member.heldGimmick = held;
+    }
+  }
 
   const unknownRogue = regionRule && (!rows || !ruleValues(ctx).regionNone011);
   const gimmicks = foeGimmicksOf(sim.Dex, foeGimmicks, { battle, region, seed, levelUp: ctx.levelUp, p2, partner: partner?.team, foePartner: foePartner?.team, unknownRogue,

@@ -40,7 +40,8 @@ export const EXTENSIONS = [
 		else if (Array.isArray(battle.storyGimmicks)) allowTerastallize(battle);
 		if (Array.isArray(battle.storyGimmicks) && !battle.storyGimmicks.includes('dynamax')) blockDynamax(battle);
 
-		if (Array.isArray(battle.storyGimmicks) && ['z', 'dynamax'].some(g => battle.storyGimmicks.includes(g))) oldGenMoveForms(battle);
+		const held = spec ? [spec.p2, spec.foePartner, spec.partner].flatMap(side => side?.team ?? []) : battle.sides.flatMap(side => side?.pokemon.map(p => p.m) ?? []);
+		if (Array.isArray(battle.storyGimmicks) && (['z', 'dynamax'].some(g => battle.storyGimmicks.includes(g)) || held.some(m => m.heldGimmick === 'z'))) oldGenMoveForms(battle);
 	}, keys: ['storyRuleGen', 'storyGimmicks'], copy: 'reapply' },
 
 	{ name: 'rayquaza-mega', at: 'create', install: (sim, battle) => {
