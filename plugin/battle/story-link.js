@@ -635,14 +635,14 @@ const HELD = Symbol('held');
 
 const mayWrite = (found, { result = false } = {}) => isOn(found) || result;
 
-function writeChat(target, change, { vars = false, missing = false, result = false, onWait, defer = false } = {}) {
+function writeChat(target, change, { vars = false, missing = false, result = false, onWait, defer = false, press = null } = {}) {
   return whenQuiet(target, found => {
     if (!found) {
       if (missing) throw failed('chatGone');
       return undefined;
     }
     return writeRecords(found, change, { vars, result });
-  }, { onWait, defer });
+  }, { onWait, defer, press });
 }
 
 async function writeRecords(found, change, { vars, result: commits = false }) {
@@ -686,7 +686,49 @@ const targetQueues = new Map();
 
 const urgentQueued = new Map();
 
-function whenQuiet(target, work, { onWait, defer = false, sending = false } = {}) {
+const waitingPresses = new Map(); // chat -> panel actions and travel switches still waiting there (for the reply to end, say): a send takes them with it
+
+function waitingPress(change, { queues = true } = {}) {
+  const press = { change, queues, taken: false, release() {} };
+  press.outcome = new Promise((resolve, reject) => Object.assign(press, { resolve, reject }));
+  press.outcome.catch(() => {});
+  return press;
+}
+
+function dropPress(key, press) {
+  const left = waitingPresses.get(key);
+  if (left?.delete(press) && !left.size) waitingPresses.delete(key);
+}
+
+const plainWrites = new Map(); // chat -> the writes in line there that a panel action made after them does not pass
+let writeSeq = 0;
+
+/**
+ * The presses of `made` waiting in a chat that a send takes with it. One made after another write in line keeps its place, and so do actions while
+ * earlier ones are still to be put on their message: no earlier message is edited then (`adopt: false`), because RisuAI puts its own messages back
+ * after a send.
+ */
+function pressesToTake(id, chat, made) {
+  const plain = Math.min(...plainWrites.get(id) ?? []), behind = acts.nextOwnMessage(chat) >= 0;
+  return [...waitingPresses.get(id) ?? []].filter(press => made.has(press) && press.seq < plain && !(press.queues && behind));
+}
+
+/** Makes those presses' changes in the chat a send is writing; call what it returns once that is written */
+function takePresses(id, chat, found, made) {
+  const taken = pressesToTake(id, chat, made).map(press => {
+    try { return { press, value: press.change(chat, found, { adopt: false }) }; } catch (error) { return { press, error }; }
+  });
+  return () => {
+    for (const { press, value, error } of taken) {
+      press.taken = true;
+      dropPress(id, press);
+      press.release();
+      if (error) press.reject(error); else press.resolve(value);
+    }
+  };
+}
+
+function whenQuiet(target, work, { onWait, defer = false, sending = false, press = null } = {}) {
   const key = target ? idOf(target) : null;
   let waiting = false;
   const wait = {
@@ -695,25 +737,41 @@ function whenQuiet(target, work, { onWait, defer = false, sending = false } = {}
   };
   if (target && quietIn(key, { sending })) wait.start();
   if (!defer) urgentQueued.set(key, (urgentQueued.get(key) ?? 0) + 1);
+  let urgent = !defer;
   const urgentDone = () => {
-    if (defer) return;
+    if (!urgent) return;
+    urgent = false;
     const left = urgentQueued.get(key) - 1;
     if (left > 0) urgentQueued.set(key, left); else urgentQueued.delete(key);
   };
   const hold = defer ? { since: Date.now(), key } : null;
-  const run = (targetQueues.get(key) ?? Promise.resolve()).then(() => headWrite(target, work, wait, hold, sending)).finally(() => { urgentDone(); wait.end(); });
+  const seq = writeSeq++, plain = !defer && !sending && !press;
+  if (plain) plainWrites.set(key, (plainWrites.get(key) ?? new Set()).add(seq));
+  if (press) { Object.assign(press, { seq, release: urgentDone }); waitingPresses.set(key, (waitingPresses.get(key) ?? new Set()).add(press)); }
+  const done = () => {
+    if (press) dropPress(key, press);
+    const left = plain && plainWrites.get(key);
+    if (left && left.delete(seq) && !left.size) plainWrites.delete(key);
+    urgentDone();
+    wait.end();
+  };
+  // A send goes ahead of the writes waiting here: the reply they wait for may be the one it is about to ask for
+  const before = (!sending && targetQueues.get(key)) || Promise.resolve();
+  const run = before.then(() => headWrite(target, work, wait, hold, sending, press)).finally(done);
+  if (sending) return run;
   const tail = run.catch(() => {});
   targetQueues.set(key, tail);
   tail.then(() => { if (targetQueues.get(key) === tail) targetQueues.delete(key); });
-  return run;
+  return press ? Promise.race([run, press.outcome]) : run;
 }
 
-async function headWrite(target, work, wait, hold = null, sending = false) {
+async function headWrite(target, work, wait, hold = null, sending = false, press = null) {
   const find = target ? () => locate(target) : () => readPass();
   let drawing = 0, stale = 0;
   for (;;) {
-    if (!target || quietIn(idOf(target), { sending })) await untilQuiet(find, wait.start, sending);
+    if (!press?.taken && (!target || quietIn(idOf(target), { sending }))) await untilQuiet(find, wait.start, sending, press);
     const outcome = await inLine(async () => {
+      if (press?.taken) return undefined;
       const found = await find();
       if (found && quietIn(idOf(found.target), { sending })) return AGAIN;
       drawing = hold && found && !urgentQueued.has(hold.key) ? drawHold(idOf(found.target), found.chat, hold.since) : 0;
@@ -749,13 +807,13 @@ async function recheck(found) {
   throw STALE;
 }
 
-async function untilQuiet(find, waiting, sending = false) {
-  for (;;) {
+async function untilQuiet(find, waiting, sending = false, press = null) {
+  while (!press?.taken) {
     const found = await find();
     const wait = found ? quietIn(idOf(found.target), { sending }) : 0;
     if (!wait) return;
     waiting?.();
-    await sleep(wait);
+    await (press ? Promise.race([sleep(wait), press.outcome.catch(() => {})]) : sleep(wait));
   }
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -2137,7 +2195,7 @@ function writeFixes(pass, fixes, { messages = true, attach = null, defer = false
     let attached;
     const ctx = messages && fixes.ends ? await storyCtx() : null;
     const wrote = await writeRecords(found, chat => {
-      attached = attach?.(chat);
+      attached = attach?.(chat, found);
       if (fixes.battle) { recordNewChatStart(chat, settings); recordChatRulesStart(chat, settings); recordOptions(chat, settings); }
 
       if (fixes.behind || fixes.battle) recordSettingChange(chat, chatSettings(chat, settings));
@@ -2158,6 +2216,7 @@ function writeFixes(pass, fixes, { messages = true, attach = null, defer = false
       }
     }, { vars: !!(fixes.vars || fixes.lore || (messages && (fixes.lost || fixes.ends || fixes.rekey))) });
     if (wrote === HELD) await clearDerived(found, { messages });
+    attached?.landed?.();
     return { attached };
   }, { defer, sending });
 }
@@ -2507,10 +2566,11 @@ export async function queueAction(action, target = null) {
     to = pass.target;
   }
   const ctx = await storyCtx();
-  const queued = await writeChat(to, (chat, found) => {
+  const put = (chat, found, { adopt = true } = {}) => {
     if (!LOCK_FREE.has(action?.type) && battleIn({ id: idOf(found.target), chat }).key) throw failed('inBattle');
-    try { return acts.queueAction(chat, ctx, action, { salt: String(Math.random()) }); } catch (error) { throw refused(error); }
-  }, { vars: true, missing: true });
+    try { return acts.queueAction(chat, ctx, action, { salt: String(Math.random()), adopt }); } catch (error) { throw refused(error); }
+  };
+  const queued = await writeChat(to, put, { vars: true, missing: true, press: waitingPress(put) });
   return queued === HELD ? null : queued || null;
 }
 
@@ -2775,14 +2835,15 @@ const zonePickUp = (target, key) => queueZone(target, (chat, ctx) => zonePick(ch
 
 export async function writeBotTravel(change, target) {
   const values = Object.entries(compatTravelVars(change)).map(([name, value]) => [`$${name}`, value]);
-  const wrote = await writeChat(target, (chat, found) => {
+  const put = (chat, found) => {
     if (!compatBots.has(found.target.chaId)) throw failed('writeBlocked');
     if (battleIn({ id: idOf(found.target), chat }).key) throw failed('inBattle');
     chat.scriptstate ??= {};
     const changes = values.filter(([name, value]) => chat.scriptstate[name] !== value);
     for (const [name, value] of changes) chat.scriptstate[name] = value;
     return changes.length > 0;
-  }, { missing: true });
+  };
+  const wrote = await writeChat(target, put, { missing: true, press: waitingPress(put, { queues: false }) });
   if (wrote === HELD) throw failed('writeBlocked');
 }
 
@@ -2814,6 +2875,7 @@ export async function openHere(key, target = null) {
 
 async function onInput(text) {
   if (typeof text !== 'string') return undefined;
+  const made = new Set([...waitingPresses.values()].flatMap(presses => [...presses])); // what was done before this send
   try {
     const pass = await readPass(null, { fresh: true });
 
@@ -2827,11 +2889,13 @@ async function onInput(text) {
       return undefined;
     }
 
+    const taking = () => pressesToTake(pass.id, pass.chat, made).length > 0;
     const aux = auxActive(pass) ? await auxCommand(pass, text) : null;
     const planned = await plannedWhat(pass, aux?.row);
-    if (!liveOrigin(pass) && !planned && !acts.readQueue(pass.chat).actions.length && !needsWrite(fixes, { messages: false })) return undefined;
+    if (!liveOrigin(pass) && !planned && !acts.readQueue(pass.chat).actions.length && !taking() && !needsWrite(fixes, { messages: false })) return undefined;
     const ctx = await storyCtx();
-    const { attached } = await writeFixes(pass, fixes, { messages: false, sending: true, attach: chat => {
+    const { attached } = await writeFixes(pass, { ...fixes, vars: fixes.vars || made.size > 0 }, { messages: false, sending: true, attach: (chat, found) => {
+      const landed = takePresses(pass.id, chat, found, made);
       const origin = liveOrigin({ id: pass.id, chat });
       const from = planned ?? (origin && { target: origin, what: liveWhat(origin), acts: [] });
       const piece = from?.what && sendPiece(chat, from.target, from.what);
@@ -2840,7 +2904,7 @@ async function onInput(text) {
 
       const block = aux && ooc && addPlan(chat, from.target.key, (({ block: _, ...row }) => row)(aux.row)) ? aux.text : null;
       if (ooc) tellPlans(chat, from.target.key, from.acts, ooc.mark);
-      return { ooc: ooc?.wrapped ?? null, block, tag: acts.attachQueue(chat, ctx, { salt: `${Date.now()}:${Math.random()}` }) };
+      return { ooc: ooc?.wrapped ?? null, block, tag: acts.attachQueue(chat, ctx, { salt: `${Date.now()}:${Math.random()}` }), landed };
     } });
     if (!attached?.ooc && !attached?.tag) return undefined;
     const mine = text.replace(/\s+$/, '');

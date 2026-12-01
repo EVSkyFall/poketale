@@ -131,9 +131,9 @@ export function heldRecords(chat, holds) {
   return readQueue(chat).actions.filter(action => ids.has(action.id)).map(actionRecord);
 }
 
-export function queueAction(chat, ctx, input, { now = Date.now(), salt = '' } = {}) {
+export function queueAction(chat, ctx, input, { now = Date.now(), salt = '', adopt = true } = {}) {
   if (!input || !Array.isArray(input.ops) || !input.ops.length) throw new Error('행동에 연산이 없습니다.');
-  adoptQueue(chat, ctx, { salt: `${now}:${salt}` });
+  if (adopt) adoptQueue(chat, ctx, { salt: `${now}:${salt}` });
   const queue = readQueue(chat);
   const pending = pendingState(chat, ctx);
   const { state: base, status } = pending;
