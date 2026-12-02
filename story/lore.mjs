@@ -615,7 +615,7 @@ export function varTexts(state, { sim, battle = null, lang = 'ko', en = null, ef
 
       if (battle.stage > 1) party.push(BACK_TO_BACK.defeatedLine(spec, battle.stage));
 
-      if (battle.commands && battle.now) party.push(...battleStatusLines(battle.now, namer, spec), actRules(battle.now, { tools: battle.tools !== false, gimmicks: battle.gimmicks }));
+      if (battle.commands && battle.now) party.push(...battleStatusLines(battle.now, namer, spec), actRules(battle.now, { tools: battle.tools !== false, gimmicks: battle.gimmicks, opponent: battle.opponentGimmicks }));
     }
   }
   (state?.party ?? []).forEach((mon, i) => {

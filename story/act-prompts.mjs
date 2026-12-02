@@ -1,6 +1,7 @@
 import { createNamer, STATUS_EN, nicknamed, sceneLines, trainerName, secondName, partnerName, battleKind } from './ai-names.mjs';
 import { collidingPositions } from './blocks.mjs';
 import { genHas, ruleGen } from '../engine/generation.mjs';
+import { waitingTrainer } from '../engine/core.mjs';
 
 // Why the battle could not take a command (director/plan.js reasons) - after "But it failed!"
 const WHY = {
@@ -121,6 +122,14 @@ export function gimmickLine(gimmicks) {
   return `To ${orList(list.map(g => GIMMICK_PARTS[g][0]))}, write ${orList(list.map(g => GIMMICK_PARTS[g][1]))} after the move (e.g. player Thunderbolt ${example}).`;
 }
 
+/** The same for the opponent's move (director/plan.js resolveFoe) */
+export function opponentGimmickLine(gimmicks) {
+  const list = GIMMICK_ORDER.filter(g => gimmicks.includes(g));
+  if (!list.length) return null;
+  const example = EXAMPLE_FIRST.find(g => list.includes(g)) ?? list[0];
+  return `To have the opponent ${orList(list.map(g => GIMMICK_PARTS[g][0]))}, write ${orList(list.map(g => GIMMICK_PARTS[g][1]))} after its move (e.g. opponent Flamethrower ${example}).`;
+}
+
 export const CONFIRMED_GIMMICK_LINES = Object.freeze({
   'tera,mega,z,ultra,dynamax': 'To Terastallize, Mega Evolve, use a Z-Move, Ultra Burst or Dynamax, write tera, mega, z, ultra or dynamax after the move (e.g. player Thunderbolt tera).',
   mega: 'To Mega Evolve, write mega after the move (e.g. player Thunderbolt mega).',
@@ -143,6 +152,34 @@ export const battleGimmicks = spec => {
   if (Array.isArray(rows)) return GIMMICK_ORDER.filter(g => rows.includes(g));
   const rule = ruleGen(spec);
   return GIMMICK_ORDER.filter(g => genHas(rule, g) && !ENGINE_LACKS[rule]?.includes(g));
+};
+
+/** The gimmicks the battle opens to the opponent (engine/extensions.mjs storyGimmicks), else as battleGimmicks */
+const itemId = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const ULTRA_HOLDERS = new Set(['necrozmadawnwings', 'necrozmaduskmane']); // story/gimmicks.mjs ULTRA_BURST
+
+/** A second opposing Trainer who waits for the next battle (engine/core.mjs battleShape: a single battle against the first) */
+function waitingFoe(spec) {
+  if (!spec?.foePartner || !spec.p1) return null;
+  try { return waitingTrainer(spec); } catch (error) {
+    console.warn('[poke-battle] could not tell whether the second Trainer waits', error);
+    return null;
+  }
+}
+
+export const opponentGimmicks = spec => {
+  if (spec?.raid) return ['dynamax']; // a raid boss is Dynamaxed throughout: "dynamax" is its Max Move (director/plan.js resolveFoe)
+  if (spec?.wild ?? spec?.bag?.wild) return []; // no Trainer, and its AI uses no gimmick (director/index.js isWild)
+  const foes = [spec?.p2, waitingFoe(spec) ? null : spec?.foePartner].flatMap(side => side?.team ?? []);
+  // marked Trainers' gimmicks: each Pokémon uses only its own (engine/showdown-compat.mjs restrictTrainerGimmicks)
+  if (spec?.writtenGimmick012) return GIMMICK_ORDER.filter(g => foes.some(member => member.trainerGimmicks?.includes(g)));
+  // a held Mega Stone or Z-Crystal opens its gimmick to its holder (engine/showdown-compat.mjs openHeld)
+  const held = foes.flatMap(member => [member.heldGimmick,
+    member.heldGimmick === 'z' && itemId(member.set?.item) === 'ultranecroziumz' && ULTRA_HOLDERS.has(itemId(member.set?.species)) && 'ultra']);
+  // opened by the battle, Tera included under Champions rules (engine/extensions.mjs allowTerastallize)
+  const open = spec?.gimmicksOpen;
+  const opened = Array.isArray(open) ? GIMMICK_ORDER.filter(g => open.includes(g)) : battleGimmicks(spec);
+  return GIMMICK_ORDER.filter(g => opened.includes(g) || held.includes(g));
 };
 const MAINLINE_LINE = `  ${gimmickLine(MAINLINE_GIMMICKS)}`;
 
@@ -171,10 +208,10 @@ ${MAINLINE_LINE}${ITEM_RULE_LINE}
 /** Added at the end of the double rule in a tag battle */
 export const PARTNER_RULE = "  A partner's Pokémon act on their own.";
 
-export const actRules = (status, { tools = true, gimmicks = MAINLINE_GIMMICKS } = {}) => {
+export const actRules = (status, { tools = true, gimmicks = MAINLINE_GIMMICKS, opponent = gimmicks } = {}) => {
   const rules = { single: ACT_RULES, double: DOUBLE_ACT_RULES, tag: `${DOUBLE_ACT_RULES}\n${PARTNER_RULE}` }[battleKind(status)];
-  const line = gimmickLine(gimmicks);
-  const own = rules.replace(`\n${MAINLINE_LINE}`, () => (line ? `\n  ${line}` : ''));
+  const lines = [gimmickLine(gimmicks), opponentGimmickLine(opponent)].filter(Boolean).map(line => `\n  ${line}`).join('');
+  const own = rules.replace(`\n${MAINLINE_LINE}`, () => lines);
   return own.replace(STORY_ITEM_RULE, storyItemRule(tools));
 };
 

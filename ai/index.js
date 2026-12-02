@@ -68,7 +68,8 @@ export function createEnemyAI(sim, options = {}) {
     else if (info.kind === 'error' || info.problems) console.warn('[enemy AI]', info.kind === 'error' ? `${info.stage}: ${info.error}` : info.problems);
   };
 
-  function enemyAI(battle, sideId, given = []) {
+  // spent: gimmicks its twin seat has used this turn that its record does not show (director/plan.js, a choice re-decided after the engine turned one down)
+  function enemyAI(battle, sideId, given = [], spent = {}) {
     const t0 = now();
     const liveSide = battle.getSide(sideId);
     const request = liveSide.activeRequest;
@@ -85,7 +86,8 @@ export function createEnemyAI(sim, options = {}) {
     try {
       ctx = openDecision(sim, battle, sideId, request, liveSide, seatOpts, problems);
 
-      decision = decide(ctx, start, plan, given, { gimmick: !!(twin && earlier?.gimmickUsed), z: !!(twin && earlier?.zUsed), kinds: twin ? earlier?.kinds : null });
+      decision = decide(ctx, start, plan, given, { gimmick: !!(twin && (earlier?.gimmickUsed || spent.gimmick)), z: !!(twin && (earlier?.zUsed || spent.z)),
+        kinds: twin ? [...(earlier?.kinds ?? []), ...(spent.kinds ?? [])] : null });
     } catch (error) {
 
       decision = { info: { kind: 'error', stage: error?.stage ?? 'decide', error: String(error?.stack || error), choice: 'default' }, parts: null };
@@ -124,6 +126,33 @@ export function createEnemyAI(sim, options = {}) {
     states.set(battle, [{ switchCounter: Number(saved?.partner?.switchCounter) || 0, itemsLeft: null },
       { switchCounter: Number(saved?.switchCounter) || 0, itemsLeft: Number.isInteger(saved?.itemsLeft) ? saved.itemsLeft : null }]);
   };
+  // The gimmick this side's AI would add this turn to the move at a slot that the chat wrote for a position ('' for none - director/plan.js resolveFoe).
+  // It decides nothing: no held decision, no turn record, no AI state
+  enemyAI.gimmickFor = (battle, sideId, i, slot, used = {}, at = null) => {
+    const liveSide = battle.getSide(sideId);
+    const request = liveSide?.activeRequest;
+    const active = request?.active?.[i];
+    if (!active || request.wait || request.forceSwitch || request.teamPreview) return '';
+    const raid = liveSide.n === 1 && !!battle.storyRaid;
+    if (!raid && !active.canMegaEvo && !active.canUltraBurst && !active.canTerastallize && !active.canDynamax && !active.canZMove?.some?.(Boolean)) return '';
+    const half = halfOf(battle, sideId), twin = twinSeat(liveSide), turns = heldOf(battle);
+    const earlier = turns[half]?.turn === battle.turn && !turns[half].sides.includes(sideId) ? turns[half] : null;
+    const problems = [];
+    let ctx = null;
+    try {
+      ctx = openDecision(sim, battle, sideId, request, liveSide, optsOf(sideId, battle), problems);
+      const turn = { parts: [], taken: new Set(), gimmickUsed: !!(used.gimmick || (twin && earlier?.gimmickUsed)), zUsed: !!(used.z || (twin && earlier?.zUsed)),
+        kinds: new Set([...(used.kinds ?? []), ...(twin ? earlier?.kinds ?? [] : [])]) };
+      const gimmick = gimmickOn(ctx, seatOf(ctx, i, turn), slot, at);
+      if (problems.length) report({ kind: 'gimmick', position: i, slot, gimmick, problems });
+      return gimmick;
+    } catch (error) {
+      report({ kind: 'error', stage: 'gimmick', error: String(error?.stack || error), choice: '' });
+      return '';
+    } finally {
+      ctx?.close();
+    }
+  };
   enemyAI.tier = opts.tier;
   return enemyAI;
 }
@@ -161,8 +190,14 @@ function openDecision(sim, battle, sideId, request, liveSide, opts, problems) {
 
 function decide(ctx, start, plan, given, used) {
   const { request } = ctx;
-  const turn = { parts: [], taken: new Set(), gimmickUsed: used.gimmick, zUsed: used.z, kinds: new Set(used.kinds) };
-  for (const part of given) if (/^switch /.test(part ?? '')) turn.taken.add(Number(part.slice(7))); // a later position's given switch too
+  const turn = { parts: [], taken: new Set(), gimmickUsed: used.gimmick, zUsed: used.z, kinds: new Set(used.kinds), given: !!given[0] };
+  for (const part of given) {
+    if (/^switch /.test(part ?? '')) turn.taken.add(Number(part.slice(7))); // a later position's given switch too
+    // a later position's given gimmick too (director/plan.js resolveFoe): it counts toward the turn's limits
+    const kind = / (mega|terastallize|ultra|dynamax)$/.exec(part ?? '')?.[1];
+    if (/ zmove$/.test(part ?? '')) turn.zUsed = true;
+    else if (kind) { turn.gimmickUsed = true; turn.kinds.add(kind); }
+  }
   let state = start;
   const slots = [];
   const count = (request.forceSwitch ?? request.active).length;
@@ -194,7 +229,7 @@ function raidExtras(ctx, turn) {
   if (!seat.user || seat.user.fainted || seat.user.getLockedMove()) return [];
   const extras = [];
 
-  let maxLeft = (raid.maxPerTurn ?? 1) - (seat.max ? 1 : 0);
+  let maxLeft = (raid.maxPerTurn ?? 1) - ((turn.given ? / dynamax$/.test(turn.parts[0] ?? '') : seat.max) ? 1 : 0); // a given first action: whether it is a Max Move
   for (let k = 1; k < raid.actions; k++) {
     const extra = chooseMove(ctx, { ...seat, max: maxLeft > 0 && raidMaxRoll(ctx, seat) });
     if (extra.choice === 'default') break;
@@ -348,11 +383,11 @@ function seatOf(ctx, i, turn) {
 
 const mayDynamax = (opts, active, livePokemon) => !!((livePokemon?.m.trainerGimmicks?.includes('dynamax') ?? opts.dynamax) && opts.trainer && active?.canDynamax && livePokemon?.m.dynamaxAce);
 
-function dynamaxHold(ctx, seat) {
+function dynamaxHold(ctx, seat, pool = usableMoves(seat.active)) {
   const { user } = seat;
   const foes = user?.foes() ?? [];
   if (!foes.length) return null;
-  const ko = new Set(rollMoves(ctx, seat, usableMoves(seat.active)).flatMap(e => knockedOut(e, user).map(t => t.pokemon.getSlot())));
+  const ko = new Set(rollMoves(ctx, seat, pool).flatMap(e => knockedOut(e, user).map(t => t.pokemon.getSlot())));
   const why = foes.map(foe => (ko.has(foe.getSlot()) ? 'ko' : protectExpected(foe) ? 'protect' : ''));
   if (why.some(w => !w) || threatened(ctx, user)) return null;
   return { why: why.includes('ko') ? 'ko' : 'protect' };
@@ -369,6 +404,40 @@ function threatened(ctx, pokemon) {
     }
   }
   return false;
+}
+
+/** The gimmick the AI would add this turn to the move at slot, aimed at loc at when one is named (enemyAI.gimmickFor): its own timing, for that move */
+function gimmickOn(ctx, seat, slot, at) {
+  if (!seat.user || seat.user.fainted || seat.active?.commanding) return '';
+  if (seat.raid) return seat.max && maxPool(seat).some(m => m.slot === slot) ? 'dynamax' : '';
+  if (seat.gimmick) return seat.gimmick;
+  const option = usableMoves(seat.active).find(m => m.slot === slot);
+  if (seat.dynamaxHeld || seat.dynamaxBranch) {
+    // held while another move could KO: this move decides it, and one that only works as a Max Move is played as one
+    if (!option) return maxPool(seat).some(m => m.slot === slot) ? 'dynamax' : '';
+    return dynamaxHold(ctx, seat, [option]) ? '' : 'dynamax';
+  }
+  // disabled as itself, open as a Z-Move (Showdown side.chooseMove) - unless a distract tool keeps the AI off Z-Moves (zBetter)
+  if (!option) return seat.zMoves?.[slot - 1] && !toolsOn(ctx.liveSide.battle, ctx.liveSide.active[seat.i]).includes('distract') ? 'zmove' : '';
+  return seat.zMoves?.[slot - 1] && zBetter(ctx, seat, option, at) ? 'zmove' : '';
+}
+
+/** Whether the AI would use this move as a Z-Move, at the target named (candidates spare it on the tiers that spare Z-Moves) */
+function zBetter(ctx, seat, option, at) {
+  const tools = toolsOn(ctx.liveSide.battle, ctx.liveSide.active[seat.i]);
+  const opts = tools.includes('distract') ? { ...ctx.opts, tier: 'wild', bossPokemon: false } : ctx.opts;
+  const { rows } = candidates(ctx, seat, [option], opts);
+  const z = rows.find(row => row.e.z), plain = rows.find(row => !row.e.z);
+  if (!z || !plain) return false;
+  if (at != null && !z.e.aims.spread && z.e.aims.targets.some(t => t.loc === at) && !openTargets(z).some(t => t.loc === at)) return false; // spared for that target
+  // the targets it goes at: the one named, for a move at one Pokemon
+  const aim = row => { const open = openTargets(row); return at != null && !row.e.aims.spread && open.some(t => t.loc === at) ? open.filter(t => t.loc === at) : open; };
+  const kos = [z, plain].map(row => { const aimed = new Set(aim(row).map(t => t.pokemon.getSlot())); return koOf(row, seat.user).filter(t => aimed.has(t.pokemon.getSlot())); });
+  // as chooseMove: a move that KOs goes first (above easy), then the higher score
+  const koOnly = kos.some(ko => ko.length) && opts.tier !== 'easy';
+  if (koOnly && !kos[0].length !== !kos[1].length) return kos[0].length > 0;
+  const score = (row, k) => scoreMove(ctx, seat, row.e, koOnly ? kos[k] : aim(row)).score;
+  return score(z, 0) > score(plain, 1);
 }
 
 function aimsOf(ctx, seat, option, move) {

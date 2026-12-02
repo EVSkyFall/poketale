@@ -14,7 +14,7 @@ import { MARK, surveyBattles, battlePhase, cardResult, setMark, setFollow, setOp
   lostResult, restoreResult, takeBackResult, putBackResult, undoable, storyEndFixes, recordStoryEnds, readLast, writeLast, findOocs, unwrapOocs, readBattleAt,
   rekeyBattles, currentKey, battleMoves } from '../../story/chat.mjs';
 import { chainFrom, nextUnplanned, rewindOf, addPlan, rewindPlans, tellPlans, untold, answersCommands, readActAt } from '../../story/commands.mjs';
-import { failedLines, failedOoc, auxRequest, battleStatusLines, battleGimmicks } from '../../story/act-prompts.mjs';
+import { failedLines, failedOoc, auxRequest, battleStatusLines, battleGimmicks, opponentGimmicks } from '../../story/act-prompts.mjs';
 import { createNamer, battleKind } from '../../story/ai-names.mjs';
 import * as acts from '../../story/acts.mjs';
 import { renderDiary, resultEvents, renderForge, forgeKindOf, commandLines } from '../../story/diary.mjs';
@@ -1911,11 +1911,12 @@ function battleForVars(where) {
 
   const tools = engineSpec ? toolsIn(engineSpec) : chatValuesOf(chat).effectItems;
 
-  const gimmicks = result ? battleGimmicks(engineSpec ?? ruleSpecNow(chat)) : null;
+  const ruled = result ? engineSpec ?? ruleSpecNow(chat) : null;
+  const gimmicks = ruled ? battleGimmicks(ruled) : null, opponent = ruled ? opponentGimmicks(ruled) : null;
 
   const raid = !pending && engineSpec?.raid ? { stars: engineSpec.raid.stars, gigantamax: !!battle.team?.[0]?.gigantamax } : null;
   return { spec: battle, turn: result?.turn ?? turn, pending, ...(stage > 1 ? { stage } : {}), ...(result ? { now: result } : {}), ...(commandsOn(settings) ? { commands: true } : {}),
-    ...(tools ? {} : { tools: false }), ...(gimmicks ? { gimmicks } : {}), ...(raid ? { raid } : {}) };
+    ...(tools ? {} : { tools: false }), ...(gimmicks ? { gimmicks } : {}), ...(opponent ? { opponentGimmicks: opponent } : {}), ...(raid ? { raid } : {}) };
 }
 
 const statusMemo = new Map();
