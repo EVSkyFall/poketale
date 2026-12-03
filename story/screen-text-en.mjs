@@ -712,6 +712,7 @@ export default Object.freeze({
   'rule.state.fuseNot': '{{mon}}: cannot fuse or separate',
   'rule.state.releaseFused': "{{mon}}: a fused Pokémon can't be released!",
   'item.ball': 'A ball thrown at wild Pokémon to catch them. Used from the Bag in battle.',
+  'item.ballUse': 'Used from the Bag in battle.',
   'item.boost': 'Sharply raises the {{stat}} of the Pokémon in battle. Used from the Bag in battle.',
   'item.crit': 'Raises the critical-hit ratio of the Pokémon in battle. Used from the Bag in battle.',
   'item.tm': 'Teaches {{move}} to a Pokémon. The TM is used up once learned.',

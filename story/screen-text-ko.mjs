@@ -712,6 +712,7 @@ export default Object.freeze({
   'rule.state.fuseNot': '{{mon}}: 합체·분리할 수 없습니다',
   'rule.state.releaseFused': '{{mon}}: 합체한 포켓몬은 놓아줄 수 없다!',
   'item.ball': '야생 포켓몬에게 던져 잡는 볼. 배틀 안의 가방에서 쓴다.',
+  'item.ballUse': '배틀 안의 가방에서 쓴다.',
   'item.boost': '나와 있는 포켓몬의 {{stat}} 랭크를 크게 올린다. 배틀 안의 가방에서 쓴다.',
   'item.crit': '나와 있는 포켓몬의 급소율을 올린다. 배틀 안의 가방에서 쓴다.',
   'item.tm': '포켓몬에게 {{move}} 가르친다. 배우면 기술머신은 없어진다.',

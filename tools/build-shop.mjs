@@ -216,6 +216,8 @@ const UNSOLD = new Set([
 	...words('nugget bignugget pearl bigpearl pearlstring stardust starpiece cometshard rarebone tinymushroom bigmushroom balmmushroom relicgold gimmighoulcoin prettyfeather'),
 	'wishingpiece', ...GEN2_BERRIES, ...words('pinkbow polkadotbow berserkgene mail stick'), ...words('crucibellite vilevial'), 'cherishball', 'strangeball',
 	'moomoomilk', 'shaloursable',
+	// key items of the games' stories (a story gives them)
+	...Object.keys(OUTSIDE_ITEMS).filter(id => OUTSIDE_ITEMS[id].story),
 ]);
 
 const MART_BADGES = [

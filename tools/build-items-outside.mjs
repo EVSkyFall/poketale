@@ -1,12 +1,13 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { OUTSIDE_ITEMS } from '../story/items.mjs';
 import { FIELD_ITEMS, BAG_ITEMS, onNoPokemon } from '../engine/bag.mjs';
-import { learnGens, learnKey, MACHINE_STANDARDS } from '../story/machine-standards.mjs';
-import { csv, englishID, machineTables, fetchMachines } from './sources.mjs';
+import { learnGens, learnKey, MACHINE_STANDARDS, isMachineId } from '../story/machine-standards.mjs';
+import { usable } from '../engine/usable.mjs';
+import { csv, englishID, toID, machineTables, fetchMachines } from './sources.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 if (process.argv.includes('--fetch')) console.log('data/sources/pokeapi-machines:', await fetchMachines());
@@ -31,43 +32,82 @@ const COMPOSED = {
     ground: '땅', flying: '비행', psychic: '에스퍼', bug: '벌레', rock: '바위', ghost: '고스트', dragon: '드래곤', dark: '악', steel: '강철', fairy: '페어리',
     stellar: '스텔라' }).map(([type, ko]) => [`${type}terashard`, `테라스탈 에너지가 굳은 결정 조각. 50개를 모으면 포켓몬의 테라 타입을 ${ko} 타입으로 바꿀 수 있다.`])),
 };
-const english = new Map(csv('item_names.csv').filter(r => r.local_language_id === '9').map(r => [englishID(r.name), r.item_id]));
-const flavor = new Map();
-for (const r of csv('item_flavor_text.ko.csv')) {
-  const old = flavor.get(r.item_id);
-  if (!old || Number(r.version_group_id) > Number(old.version_group_id)) flavor.set(r.item_id, r);
+// Written where the games have no text of their own (data/sources/items-written.json: { ko: { id: text }, en: { id: text } })
+let WRITTEN = { ko: {}, en: {} };
+try {
+  const read = JSON.parse(readFileSync(resolve(root, 'data/sources/items-written.json'), 'utf8'));
+  WRITTEN = { ko: read?.ko ?? {}, en: read?.en ?? {} };
+} catch (error) {
+  console.warn(`data/sources/items-written.json 을 읽지 못해 지은 설명 없이 만듭니다: ${error.message}`);
 }
 // Line breaks stand for spaces between words (wrapped to the game window width)
 const clean = text => text.replace(/\s*\n\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+const written = (lang, id) => (Object.hasOwn(WRITTEN[lang], id) && typeof WRITTEN[lang][id] === 'string' ? clean(WRITTEN[lang][id]) : undefined);
+// Some rows are only a placeholder ("- - -")
+const placeholder = text => !/[\p{L}\p{N}]/u.test(String(text ?? ''));
+const latestFlavor = file => {
+  const rows = new Map();
+  for (const r of csv(file)) {
+    if (placeholder(r.flavor_text)) continue;
+    const old = rows.get(r.item_id);
+    if (!old || Number(r.version_group_id) > Number(old.version_group_id)) rows.set(r.item_id, r);
+  }
+  return rows;
+};
+const flavor = latestFlavor('item_flavor_text.ko.csv');
+const flavorEn = latestFlavor('item_flavor_text.en.csv');
+const listed = (map, key, value) => (map.get(key) ?? map.set(key, []).get(key)).push(value);
+// PokeAPI rows by identifier, then by English name (one name or identifier can have several rows: Legends Arceus balls, Z-Crystals' bag copies)
+const ownRows = new Map();
+for (const r of csv('items.csv')) listed(ownRows, toID(r.identifier.replace(/--held$/, '')), r.id);
+const english = new Map();
+for (const r of csv('item_names.csv')) if (r.local_language_id === '9') listed(english, englishID(r.name), r.item_id);
 const text = {};
 
 const officialBag = Object.fromEntries(Object.entries(BAG_ITEMS).filter(([, item]) => onNoPokemon(item) || item.reusable));
 const items = { ...FIELD_ITEMS, ...OUTSIDE_ITEMS, ...officialBag };
+// Every other named item a Bag can hold (held items, balls, evolution items): text when the games or WRITTEN have one
+const named = Object.fromEntries(Object.entries(JSON.parse(readFileSync(resolve(root, 'data/names/items.json'), 'utf8')))
+  .filter(([id, row]) => !Object.hasOwn(items, id) && !isMachineId(id) && row.en && usable(Dex.items.get(id)))
+  .map(([id, row]) => [id, { name: row.en }]));
 
 const ROW_OF = { meteorite: '537',
 
-  dnasplicers: '671', nsolarizer: '989', nlunarizer: '990', reinsofunity: '1641' };
+  dnasplicers: '671', nsolarizer: '989', nlunarizer: '990', reinsofunity: '1641',
+  // The ferry ticket of no one region, and the Silph Co. Card Key (a story can be set anywhere)
+  ssticket: '933', cardkey: '1023' };
+function rowOf(id, item, rows) {
+  if (Object.hasOwn(ROW_OF, id) && rows.has(ROW_OF[id])) return rows.get(ROW_OF[id]);
+  const found = [...ownRows.get(id) ?? [], ...english.get(englishID(item.name)) ?? []].find(row => rows.has(row));
+  return found && rows.get(found);
+}
 for (const [id, item] of Object.entries(items)) {
-  const row = flavor.get(ROW_OF[id] ?? english.get(englishID(item.name)));
-  const line = row ? clean(row.flavor_text) : COMPOSED[id];
-  if (!line) throw new Error(`설명이 없습니다: ${id} (${item.name}) — COMPOSED 에 더하세요`);
+  const row = rowOf(id, item, flavor);
+  const line = row ? clean(row.flavor_text) : COMPOSED[id] ?? written('ko', id);
+  if (!line) throw new Error(`설명이 없습니다: ${id} (${item.name}) — COMPOSED 나 data/sources/items-written.json 에 더하세요`);
   if (row && COMPOSED[id]) throw new Error(`본가 문구가 생겼습니다: ${id} — COMPOSED 에서 빼세요`);
   text[id] = line;
 }
 
-const flavorEn = new Map();
-for (const r of csv('item_flavor_text.en.csv')) {
-  const old = flavorEn.get(r.item_id);
-  if (!old || Number(r.version_group_id) > Number(old.version_group_id)) flavorEn.set(r.item_id, r);
-}
 const textEn = {};
 const noEnglish = [];
 for (const [id, item] of Object.entries(items)) {
-  const row = flavorEn.get(ROW_OF[id] ?? english.get(englishID(item.name)));
+  const row = rowOf(id, item, flavorEn);
   if (row) { textEn[id] = clean(row.flavor_text); continue; }
+  if (written('en', id)) { textEn[id] = written('en', id); continue; }
   if (Object.hasOwn(officialBag, id)) throw new Error(`영어 설명이 없습니다: ${id} (${item.name})`);
   noEnglish.push(id);
 }
+const unnamed = { ko: [], en: [] };
+for (const [lang, rows, table] of [['ko', flavor, text], ['en', flavorEn, textEn]]) for (const [id, item] of Object.entries(named)) {
+  const row = rowOf(id, item, rows);
+  const line = row ? clean(row.flavor_text) : written(lang, id);
+  if (line) table[id] = line;
+  else unnamed[lang].push(id);
+}
+// Written text the games have since given text of their own (theirs is used)
+const byLang = { ko: text, en: textEn };
+const writtenUnused = ['ko', 'en'].flatMap(lang => Object.keys(WRITTEN[lang]).filter(id => byLang[lang][id] !== written(lang, id)).map(id => `${lang}:${id}`));
 
 const HELD_ROWS = { expshare: '193' };
 
@@ -186,7 +226,7 @@ for (const [key, { gens, moves, stds, GameDex }] of groups) {
 
 const learnSpecies = [...new Set(Object.values(learn).flatMap(m => [...m.bits.keys()]))].sort();
 const out = {
-  _source: 'PokeAPI item_flavor_text(한국어·영어)·machines(규격마다 한 게임 - story/machine-standards.mjs) @ 2bf639e5 (레츠고·BDSP·Z-A 는 @ de6760be - data/sources/pokeapi-machines), Showdown learnsets (레츠고·BDSP·Z-A 는 그 게임의 mod) (tools/build-items-outside.mjs). '
+  _source: 'PokeAPI item_flavor_text(한국어·영어, 없는 도구는 data/sources/items-written.json)·machines(규격마다 한 게임 - story/machine-standards.mjs) @ 2bf639e5 (레츠고·BDSP·Z-A 는 @ de6760be - data/sources/pokeapi-machines), Showdown learnsets (레츠고·BDSP·Z-A 는 그 게임의 mod) (tools/build-items-outside.mjs). '
     + 'machines.<규격>.slots = [종류, 번호, 기술], learn.<세대>.rows[i] = learnSpecies[i] 가 배울 수 있는 learn.<세대>.moves 순서 비트(base64, 빈 값 = 바뀌기 전 폼을 따름). '
     + '자기 습득표가 있는 게임(레츠고·BDSP·Z-A)은 learn.<규격>, ~ = 그 종은 learn.<same> (그 세대 표 중 하나라도 배우면 배움)에서 찾음',
   text, textEn, textHeld, learnSpecies,
@@ -195,5 +235,5 @@ const out = {
 };
 const json = JSON.stringify(out) + '\n';
 writeFileSync(resolve(root, 'data/items-outside.json'), json);
-console.log(`data/items-outside.json: 설명 ${Object.keys(text).length}개(지은 문구 ${Object.keys(COMPOSED).length}), 영어 공식 설명 ${Object.keys(textEn).length}개(없음 ${noEnglish.length}: ${noEnglish.join(' ')}), 2~5세대 설명 영어 ${Object.keys(textHeld.en).length}·한국어 ${Object.keys(textHeld.ko).length}, 디스크 ${report.join(', ')}, `
+console.log(`data/items-outside.json: 설명 ${Object.keys(text).length}개(지은 문구 ${Object.keys(COMPOSED).length}, items-written 한국어 ${Object.keys(WRITTEN.ko).length}·영어 ${Object.keys(WRITTEN.en).length}${writtenUnused.length ? `, 안 쓰인 글 ${writtenUnused.join(' ')}` : ''}), 설명 없는 도구 한국어 ${unnamed.ko.length}·영어 ${unnamed.en.length}${unnamed.ko.length + unnamed.en.length ? ` (${[...new Set([...unnamed.ko, ...unnamed.en])].join(' ')})` : ''}, 영어 공식 설명 ${Object.keys(textEn).length}개(없음 ${noEnglish.length}: ${noEnglish.join(' ')}), 2~5세대 설명 영어 ${Object.keys(textHeld.en).length}·한국어 ${Object.keys(textHeld.ko).length}, 디스크 ${report.join(', ')}, `
   + `${Buffer.byteLength(json)} bytes, gzip ${gzipSync(json, { level: 9 }).length} bytes`);

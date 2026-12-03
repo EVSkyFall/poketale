@@ -26,6 +26,8 @@ const keyForm = (name, ...pairs) => ({ name, kind: 'key', form: pairs.flat() });
 
 const fusion = (name, base, partners) => ({ name, kind: 'key', fuse: { base, partners } });
 const treasure = name => ({ name, kind: 'treasure' });
+// A key item from the games' stories (description only: no effect of its own)
+const story = name => ({ name, kind: 'key', story: true });
 
 export const REPELS = Object.freeze({ repel: 1, superrepel: 2, maxrepel: 3 });
 
@@ -161,6 +163,36 @@ export const OUTSIDE_ITEMS = {
 
 	zygardecube: { name: 'Zygarde Cube', kind: 'key', cube: { forms: ['Zygarde-10%', 'Zygarde'], abilities: ['Aura Break', 'Power Construct'],
 		moves: ['thousandarrows', 'thousandwaves', 'coreenforcer', 'extremespeed', 'dragondance'] } },
+
+	// -- Story key items --
+	explorerkit: story('Explorer Kit'), pokeradar: story('Poké Radar'), palpad: story('Pal Pad'), workskey: story('Works Key'),
+	oldcharm: story('Old Charm'), galactickey: story('Galactic Key'), townmap: story('Town Map'), vsseeker: story('Vs. Seeker'),
+	coincase: story('Coin Case'), sprayduck: story('Sprayduck'), poffincase: story('Poffin Case'), bicycle: story('Bicycle'),
+	oaksletter: story("Oak's Letter"), lunarwing: story('Lunar Wing'), membercard: story('Member Card'), azureflute: story('Azure Flute'),
+	ssticket: story('S.S. Ticket'), contestpass: story('Contest Pass'), magmastone: story('Magma Stone'), secretpotion: story('Secret Potion'),
+	vsrecorder: story('Vs. Recorder'), apricornbox: story('Apricorn Box'), berrypots: story('Berry Pots'), squirtbottle: story('Squirt Bottle'),
+	dowsingmachine: story('Dowsing Machine'), jadeorb: story('Jade Orb'), enigmastone: story('Enigma Stone'), unownreport: story('Unown Report'),
+	bluecard: story('Blue Card'), clearbell: story('Clear Bell'), cardkey: story('Card Key'), redscale: story('Red Scale'),
+	silverwing: story('Silver Wing'), rainbowwing: story('Rainbow Wing'), gbsounds: story('GB Sounds'), tidalbell: story('Tidal Bell'),
+	machbike: story('Mach Bike'), acrobike: story('Acro Bike'), wailmerpail: story('Wailmer Pail'), sootsack: story('Soot Sack'),
+	eonticket: story('Eon Ticket'), gogoggles: story('Go-Goggles'), devonscope: story('Devon Scope'), goldteeth: story('Gold Teeth'),
+	silphscope: story('Silph Scope'), libertypass: story('Liberty Pass'), propcase: story('Prop Case'), dragonskull: story('Dragon Skull'),
+	lightstone: story('Light Stone'), darkstone: story('Dark Stone'), xtransceiver: story('Xtransceiver'), medalbox: story('Medal Box'),
+	ovalcharm: story('Oval Charm'), shinycharm: story('Shiny Charm'), plasmacard: story('Plasma Card'), colressmachine: story('Colress Machine'),
+	adventureguide: story('Adventure Guide'), holocaster: story('Holo Caster'), honorofkalos: story('Honor of Kalos'),
+	intriguingstone: story('Intriguing Stone'), lenscase: story('Lens Case'), lookerticket: story('Looker Ticket'),
+	powerplantpass: story('Power Plant Pass'), rollerskates: story('Roller Skates'), sprinklotad: story('Sprinklotad'), tmvpass: story('TMV Pass'),
+	makeupbag: story('Makeup Bag'), devonparts: story('Devon Parts'), pokeblockkit: story('Pokéblock Kit'), devonscubagear: story('Devon Scuba Gear'),
+	magmasuit: story('Magma Suit'), aquasuit: story('Aqua Suit'), pairoftickets: story('Pair of Tickets'), meteoriteshard: story('Meteorite Shard'),
+	eonflute: story('Eon Flute'), foragebag: story('Forage Bag'), professorsmask: story("Professor's Mask"), festivalticket: story('Festival Ticket'),
+	sunflute: story('Sun Flute'), moonflute: story('Moon Flute'), enigmaticcard: story('Enigmatic Card'), wishingstar: story('Wishing Star'),
+	rotombike: story('Rotom Bike'), campinggear: story('Camping Gear'), hitechearbuds: story('Hi-tech Earbuds'), catchingcharm: story('Catching Charm'),
+	soniasbook: story("Sonia's Book"), stylecard: story('Style Card'), expcharm: story('Exp. Charm'), markcharm: story('Mark Charm'),
+	armorpass: story('Armor Pass'), crownpass: story('Crown Pass'), woodencrown: story('Wooden Crown'), radiantpetal: story('Radiant Petal'),
+	whitemanehair: story('White Mane Hair'), blackmanehair: story('Black Mane Hair'), icerootcarrot: story('Iceroot Carrot'),
+	shaderootcarrot: story('Shaderoot Carrot'), carrotseeds: story('Carrot Seeds'), scarletbook: story('Scarlet Book'), violetbook: story('Violet Book'),
+	tealmask: story('Teal Mask'), glimmeringcharm: story('Glimmering Charm'), sealcase: story('Seal Case'), redchain: story('Red Chain'),
+	ridepager: story('Ride Pager'),
 };
 
 export const isRod = id => Number.isInteger(OUTSIDE_ITEMS[id]?.rod);
@@ -205,6 +237,19 @@ export const ITEM_NAMES_SINCE = Object.freeze({
 	itemNames010: Object.freeze(['keystone', 'zring']),
 
 	itemNames010b: Object.freeze(['dynamaxband', 'maxhoney', 'maxmushrooms', 'dynamaxcandy', 'wishingpiece']),
+
+	itemNames013: Object.freeze([
+		'explorerkit', 'pokeradar', 'palpad', 'workskey', 'oldcharm', 'galactickey', 'townmap', 'vsseeker', 'coincase', 'sprayduck', 'poffincase',
+		'bicycle', 'oaksletter', 'lunarwing', 'membercard', 'azureflute', 'ssticket', 'contestpass', 'magmastone', 'secretpotion', 'vsrecorder',
+		'apricornbox', 'berrypots', 'squirtbottle', 'dowsingmachine', 'jadeorb', 'enigmastone', 'unownreport', 'bluecard', 'clearbell', 'cardkey',
+		'redscale', 'silverwing', 'rainbowwing', 'gbsounds', 'tidalbell', 'machbike', 'acrobike', 'wailmerpail', 'sootsack', 'eonticket', 'gogoggles',
+		'devonscope', 'goldteeth', 'silphscope', 'libertypass', 'propcase', 'dragonskull', 'lightstone', 'darkstone', 'xtransceiver', 'medalbox',
+		'ovalcharm', 'shinycharm', 'plasmacard', 'colressmachine', 'adventureguide', 'holocaster', 'honorofkalos', 'intriguingstone', 'lenscase',
+		'lookerticket', 'powerplantpass', 'rollerskates', 'sprinklotad', 'tmvpass', 'makeupbag', 'devonparts', 'pokeblockkit', 'devonscubagear',
+		'magmasuit', 'aquasuit', 'pairoftickets', 'meteoriteshard', 'eonflute', 'foragebag', 'professorsmask', 'festivalticket', 'sunflute', 'moonflute',
+		'enigmaticcard', 'wishingstar', 'rotombike', 'campinggear', 'hitechearbuds', 'catchingcharm', 'soniasbook', 'stylecard', 'expcharm', 'markcharm',
+		'armorpass', 'crownpass', 'woodencrown', 'radiantpetal', 'whitemanehair', 'blackmanehair', 'icerootcarrot', 'shaderootcarrot', 'carrotseeds',
+		'scarletbook', 'violetbook', 'tealmask', 'glimmeringcharm', 'sealcase', 'redchain', 'ridepager']),
 });
 
 export const DYNAMAX_BAND_NAMES = Object.freeze(['Dynamax Band', '다이맥스 밴드', 'ダイマックスバンド', 'ダイマックスＢ']);

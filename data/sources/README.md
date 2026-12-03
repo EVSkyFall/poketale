@@ -31,6 +31,8 @@ CSV 내용은 그대로 두고 CRLF 줄바꿈만 LF로 정규화했다. `source.
 `tools/build-names.mjs` 가 기술머신 이름(`기술머신001`)을 이름표에 더한다. 원본 `item_flavor_text.csv` 는 6MB 라 한국어(`language_id=3`) 행 중
 도구마다 가장 최근 판 한 줄만 남겼다 (규칙과 원본 체크섬은 `source.json` 의 `derived`). 같은 규칙으로 영어(`language_id=9`) 줄만 남긴
 `item_flavor_text.en.csv` 는 같은 도구들의 영어 공식 설명용이다.
+가방 설명은 배틀 밖 도구만이 아니라 이름표의 모든 도구(지니는 도구·볼·진화 도구·중요한 도구)에 붙는다. 게임에 공식 설명이 없는 도구(9세대·Z-A 도구,
+2세대 전용 도구, 일부 중요한 도구)는 `items-written.json` 에 직접 쓴 설명을 쓴다. 나중에 공식 설명이 생기면 공식 설명이 우선한다.
 
 `pokemon_stats.csv`(같은 고정 커밋)는 노력치(기초포인트) 지급량(`effort` 열)용이다. Showdown·PokeRogue 데이터에는 없다.
 `tools/build-exp.mjs` 가 체크섬을 확인하고 `pokemon.csv` 로 종·폼을 맞춰 `data/exp.json` 의 `effort`(전국도감 번호 → 기본 폼 지급량 6자리,

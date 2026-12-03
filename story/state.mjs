@@ -8,7 +8,7 @@ import { BAG_ITEMS, isBall, foodHeal } from '../engine/bag.mjs';
 import { ppUpCount } from '../engine/pp.mjs';
 import { DEFAULT_FORMAT, DEFAULT_RULE, DEFAULT_GEN, formatRules, ruleFormat, formatRule } from '../engine/rules.mjs';
 import { waitingTrainer, battleShape } from '../engine/core.mjs';
-import { HYPER_TRAIN_LEVEL, OUTSIDE_ITEMS, REPELS, Z_RING_NAMES, DYNAMAX_BAND_NAMES, isZCrystalId, steedBase, formMoveOwners, EXP_SHARE } from './items.mjs';
+import { HYPER_TRAIN_LEVEL, OUTSIDE_ITEMS, REPELS, Z_RING_NAMES, DYNAMAX_BAND_NAMES, ITEM_NAMES_SINCE, isZCrystalId, steedBase, formMoveOwners, EXP_SHARE } from './items.mjs';
 import { say } from './screen-text.mjs';
 import { isCustomItem, itemId, customInfo, addCustomItem, tidyCustomItems, storyDisc, itemAs } from './custom-items.mjs';
 import { TOOL_EFFECTS, ownerMonOf, ownerTokens } from './tools.mjs';
@@ -857,9 +857,22 @@ export function applyOps(state, ops, ctx, fillKeyPrefix, table, { trace = false 
 
 const taughtIn = (ops, ctx) => (ruleValues(ctx).discTeach010 ? new Set((ops ?? []).filter(op => op?.op === 'teach').map(op => toID(op.move))) : null);
 
+// The story key items: a story that wrote one before the plugin knew its name holds a custom item of that name
+const NAMED_LATER = new Set(ITEM_NAMES_SINCE.itemNames013);
+
+function namedBefore(state, read, ctx) {
+  if (!NAMED_LATER.has(read) || !state.customItems) return null;
+  const reading = ruleValues(ctx);
+  if (!reading.itemNames013) return null;
+  // allLetters: a name that only contains the item's English name among other words (고장난 Bicycle) is not that item
+  return Object.keys(state.customItems).find(id => state.bag[id] > 0 && isCustomItem(id) && typeof state.customItems[id]?.name === 'string'
+    && lookupId('items', state.customItems[id].name, { allLetters: true, reading }) === read) ?? null;
+}
+
 const takenItem = (state, op, ctx) => {
   const read = itemId(op.item);
   if (!read || !(op.delta < 0) || state.bag[read] > 0) return read;
+  if (!op.fromBag && !isMachineId(read)) return namedBefore(state, read, ctx) ?? read;
   const discs = [read, ...op.alts ?? []];
   const alt = discs.slice(1).find(alt => state.bag[alt] > 0);
   if (alt || op.fromBag || !isMachineId(read) || !ruleValues(ctx).discStoryItem010) return alt ?? read;

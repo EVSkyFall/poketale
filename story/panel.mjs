@@ -430,7 +430,7 @@ export function itemDescription(id, sim, lang, gen = null) {
   const t = (key, values) => say(lang, key, values);
   const key = toID(id), kind = itemKind(key, sim, ABSENT_TRADE_EVOLUTION, gen);
   let bag = BAG_ITEMS[key];
-  if (kind === 'ball') return t('item.ball');
+  if (kind === 'ball') { const own = itemText(key, lang); return own ? `${own} ${t('item.ballUse')}` : t('item.ball'); }
   if (kind === 'battle') {
     if (bag?.boost) return t('item.boost', { stat: statName(bag.boost, lang) });
     if (bag?.crit) return t('item.crit');

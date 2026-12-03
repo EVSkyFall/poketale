@@ -41,6 +41,8 @@ const ITEM_ALIASES = Object.freeze({
   zring: Z_RING_NAMES.filter(name => !['Z링', 'Z-Ring'].includes(name)),
 
   dynamaxband: DYNAMAX_BAND_NAMES.filter(name => !['다이맥스 밴드', 'Dynamax Band'].includes(name)),
+
+  bicycle: ['Bike'], dowsingmachine: ['Itemfinder', 'Dowsing MCHN'],
 });
 
 const ITEM_RULE = new Map(Object.entries(ITEM_NAMES_SINCE).flatMap(([rule, ids]) => ids.map(id => [id, rule])));
