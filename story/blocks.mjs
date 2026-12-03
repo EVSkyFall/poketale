@@ -148,6 +148,8 @@ const readsNamedTitles = reading => reading?.namedTitles !== false;
 
 /** Whether a reading reads a trainer's name with the Japanese names */
 const readsNamedJapanese = reading => reading?.namedJapanese !== false;
+
+const readsNamedTokens = reading => reading?.namedTokens011 !== false;
 /** Whether a reading reads the level spellings above */
 export const readsLevelSpellings = reading => reading?.levelSpellings !== false;
 const FIELD_RE = /^\s*(effect|for)(?:\s*[:：]\s*|\s+)(\S.*?)\s*$/iu;
@@ -823,6 +825,10 @@ function parseSet(value, errors, dest, warnings = errors, reading, tags = false)
       else warn(note('unknownBall', { value: balled[1] })); // the Pokemon still joins, in a Poke Ball
       continue;
     }
+    if (!dest && reading?.writtenGimmick012 !== false && /^dynamax$/i.test(seg)) {
+      set.dynamax = true;
+      continue;
+    }
     const kv = splitSeg(seg, SET_KEYS);
     if (!kv) {
       // a field with only a value and no key: level, HP%, gender symbol, shiny
@@ -1035,6 +1041,12 @@ export function parseBattle(body, reading) {
   }
   if (spec.raid && spec.wild == null) spec.wild = true; // a raid is a wild boss: its opponent line may be left out
   if (spec.wild == null) { errors.push(note('noSide')); fatal = true; }
+  if (spec.wild || spec.raid) {
+    for (const set of [...spec.team, ...partnerTeam, ...foePartnerTeam]) if (set.dynamax) {
+      delete set.dynamax;
+      errors.push(note('unknownExtra', { seg: 'dynamax' }));
+    }
+  }
   const n = spec.team.length;
   if (!n && !fatal) { errors.push(note('noMons')); fatal = true; }
   if (partnerName && !partnerTeam.length) errors.push(note('partnerNoMons', { name: partnerName }));
@@ -1086,6 +1098,8 @@ export function parseBattle(body, reading) {
   if (!readsNamedTitles(reading)) spec.oldTitles = true;
 
   if (!readsNamedJapanese(reading)) spec.oldJapanese = true;
+
+  if (!readsNamedTokens(reading)) spec.oldNamed = true;
   return { spec: fatal ? null : spec, errors };
 }
 

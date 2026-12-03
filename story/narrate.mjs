@@ -30,6 +30,10 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
   const teraOf = new Map(); // Pokemon -> its Tera type once Terastallized
   let hint = -1, stellar = false, shell = null;
   let hits = [];
+  let acting = null; // the move in progress, even if its damage or faint is in a later send
+  const faintCauses = new Map();
+  const perishUsers = new Map();
+  let lastFaint = null, adjacentBond = null, multiSeat = false;
 
   let cause = null, run = null;
   let residual = false;
@@ -39,6 +43,8 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
   // The battle's generation, from its log's last |gen| line, else the dex's
   const gen = Number(lines.findLast(l => typeof l === 'string' && l.startsWith('|gen|'))?.split('|')[2]) || dex?.gen || undefined;
   const identOf = ident => /^(p\d)([a-z]?):\s*(.*)$/.exec(ident).slice(1); // [player, position letter or '', name]
+
+  const isIdent = ident => typeof ident === 'string' && /^p\d[a-z]?:/.test(ident);
   const meet = (player, name) => {
     const mon = { player, side: SIDE[player], ident: name, species: name, seat: null, hp: null, maxhp: null };
     met.push(mon);
@@ -51,9 +57,10 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
   };
 
   const shown = new Map();
-  const ref = mon => {
+  const ref = (mon, remember = true) => {
     const r = { species: mon.species, nick: nickOf(mon), side: mon.side, seat: mon.seat, player: mon.player,
       ...(mon.real ? { real: mon.real } : {}), ...(mon.secret ? { secret: mon.secret } : {}) };
+    if (!remember) return r;
     const key = `${r.side} ${r.seat} ${r.species} ${r.nick}${r.real ? ` ${r.real.species} ${r.real.nick}` : ''}`;
     shown.set(key, r);
     if (r.real && inRange) masked.set(key, r);
@@ -105,6 +112,10 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
     if (cmd === 'split') { split = 2; continue; }
     const live = i >= from; // collected as events inside the range (HP is always tracked)
     inRange = live;
+    if (cmd === '' || cmd === 'upkeep' || cmd === 'turn' || cmd === 'switch' || cmd === 'drag' || cmd === 'cant') {
+      acting = null;
+      lastFaint = null;
+    }
     if (cmd === '') residual = true;
     else if (cmd === 'turn' || cmd === 'move') residual = false;
 
@@ -159,6 +170,7 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
       if (live && !event.ended) summary.gimmicks.push(event);
     };
     switch (cmd) {
+    case 'gametype': multiSeat = args[0] !== 'singles'; break;
     case 'player': if (SIDE[args[0]] && args[1]) players[SIDE[args[0]]] = args[1]; break;
     case 'turn': turns.push({ turn: Number(args[0]), events: [] }); summary.turns = Number(args[0]); recent = null; zpower = null; lastMoveBy.clear(); break;
     case 'switch': case 'drag': {
@@ -180,6 +192,8 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
         }
       }
       at.set(mon.seat, mon);
+      faintCauses.delete(mon);
+      perishUsers.delete(mon);
       setHp(mon, args[2]);
       if (live && !sent.has(mon)) { sent.add(mon); summary.sent.push(ref(mon)); }
       push({ type: 'switch', mon: ref(mon), hp: pct(mon) });
@@ -218,12 +232,14 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
     }
     case 'move': {
       const mon = who(args[0]);
-      const target = args[2] ? who(args[2]) : null;
+      const target = isIdent(args[2]) ? who(args[2]) : null;
       const z = zpower === mon;
       if (z) zpower = null;
       const event = { type: 'move', mon: ref(mon), move: args[1], target: target && target !== mon ? ref(target) : null, miss: args.includes('[miss]'), ...(z ? { z } : {}), effects: [] };
       push(event);
       recentUser = mon;
+      lastFaint = null;
+      acting = event.move ? { user: mon, cause: { user: event.mon, move: event.move, z }, missed: event.miss } : null;
       hits = [];
       lastMoveBy.set(mon, args[1]);
       stellar = args.includes('[anim] Tera Blast Stellar');
@@ -242,6 +258,14 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
     case '-zpower': zpower = who(args[0]); break;
     case '-terastallize': teraOf.set(who(args[0]), args[1]); gimmick({ type: 'tera', mon: ref(who(args[0])), tera: args[1] }); break;
     case '-start': case '-end': {
+      if (cmd === '-start' && isIdent(args[0])) {
+        if (args[1] === 'perish3' && silent && ['Perish Song', 'Z-Perish Song'].includes(acting?.cause.move)) {
+          perishUsers.set(who(args[0]), acting.cause);
+        } else if (args[1] === 'perish0') {
+          const mon = who(args[0]);
+          faintCauses.set(mon, perishUsers.get(mon) ?? { effect: 'Perish Song' });
+        }
+      }
 
       if (cmd === '-start' && args[1] === 'ability: Flash Fire') { absorbed(who(args[0]), 'Flash Fire'); break; }
       if (args[1] === 'confusion') {
@@ -259,6 +283,10 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
       if (silent && resized?.mon === mon && i - resized.at <= 2) { setHp(mon, args[1]); break; } // Dynamax doubling / halving the max HP, not a heal
       const before = setHp(mon, args[1]);
       const from = fromOf(args);
+      if (cmd === '-damage' && /^0(?:[ /]|$)/.test(args[1])) {
+        faintCauses.set(mon, from ? faintEffect(from)
+          : !silent && acting && !acting.missed && acting.user !== mon ? acting.cause : null);
+      } else if (mon.hp > 0) faintCauses.delete(mon);
       const delta = before === null ? 0 : Math.round(mon.hp / mon.maxhp * 100 - before * 100);
       const prev = from ? null : moveOf();
       const entry = { mon: ref(mon), delta, before: before === null ? null : Math.round(before * 100), hp: pct(mon), from };
@@ -274,7 +302,7 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
       const prev = moveOf();
       const tag = { '-supereffective': 'super effective', '-resisted': 'not very effective', '-crit': 'critical hit', '-immune': 'no effect', '-miss': 'missed' }[cmd];
       if (!prev) break;
-      const mon = args[0] ? who(args[0]) : null;
+      const mon = isIdent(args[0]) ? who(args[0]) : null;
       const effect = { kind: 'tag', tag, mon: mon ? ref(mon) : null, ...reasonOf(cmd, args, i) };
       prev.effects.push(effect);
       if (mon) hits.push({ effect, mon, cmd, args, i });
@@ -284,6 +312,17 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
     case '-activate': {
       if (!/^p\d/.test(args[0] ?? '')) break;
       const mon = who(args[0]);
+
+      if (args[1] === 'move: Destiny Bond') {
+        const bond = { user: ref(mon, false), move: 'Destiny Bond' };
+        const attacker = lastFaint?.mon === mon ? lastFaint.attacker : null;
+        // In doubles another victim of a spread move may faint before the attacker.
+        if (attacker && attacker.side !== mon.side && !faintCauses.has(attacker)) faintCauses.set(attacker, bond);
+        else if (!attacker && !multiSeat && [...at.values()].filter(active => active.side !== mon.side).length <= 1) {
+          adjacentBond = { at: i, cause: bond };
+        }
+        break;
+      }
 
       const guard = lastMoveBy.get(mon);
       if (args[1] === 'move: Protect' && guard && PROTECTS.has(toID(guard))) onMove(mon, { kind: 'tag', tag: 'blocked', mon: null, by: { kind: 'moves', name: guard } });
@@ -315,8 +354,15 @@ export function readLog(log, { from = 0, to = log?.length ?? 0, dex = null, illu
     case '-status': push({ type: 'status', mon: ref(who(args[0])), status: args[1] }); break;
     case 'faint': {
       const mon = who(args[0]);
-      if (live) summary.fainted.push(ref(mon));
-      push({ type: 'faint', mon: ref(mon) });
+      const sacrifice = acting?.user === mon && SELF_FAINT_MOVES.has(toID(acting.cause.move));
+      const bond = adjacentBond?.at === i - 1 && adjacentBond.cause.user.side !== mon.side ? adjacentBond.cause : null;
+      const by = faintCauses.has(mon) ? faintCauses.get(mon) : bond ?? (sacrifice ? { effect: acting.cause.move } : null);
+      lastFaint = { mon, attacker: acting && by === acting.cause ? acting.user : null };
+      faintCauses.delete(mon);
+      perishUsers.delete(mon);
+      const fallen = ref(mon);
+      if (live) summary.fainted.push(by ? { ...fallen, by } : fallen);
+      push({ type: 'faint', mon: fallen });
       break;
     }
     case '-story-ball': {
@@ -685,6 +731,19 @@ function fromOf(args) {
   return { kind: null, name: text };
 }
 
+const FAINT_EFFECTS = new Map([
+  ['psn', 'poison'], ['tox', 'poison'], ['poison', 'poison'], ['brn', 'burn'], ['burn', 'burn'],
+  ['sandstorm', 'sandstorm'], ['hail', 'hail'], ['recoil', 'recoil'], ['curse', 'curse'], ['leechseed', 'Leech Seed'],
+]);
+const SELF_FAINT_MOVES = new Set(['selfdestruct', 'explosion', 'mistyexplosion', 'finalgambit', 'memento', 'healingwish', 'lunardance']);
+
+function faintEffect({ kind, name }) {
+  const id = toID(name);
+  const effect = FAINT_EFFECTS.get(id) ?? (kind === 'items' && id === 'lifeorb' ? 'recoil' : null)
+    ?? (kind === 'abilities' || kind === 'moves' ? name : null);
+  return effect ? { effect } : null;
+}
+
 export const hasEvents = read => read.turns.some(t => t.events.length);
 
 // -- Writing text (English) -------------------
@@ -1003,7 +1062,7 @@ export function summaryLine(read, namer, { evolutions = [], sides = {}, ended = 
     if (sent.length) parts.push(`${sentOutText(owner, list(sent), who)}.`);
   }
   for (const e of s.gimmicks ?? []) parts.push(`${gimmickText(e, namer, who)}.`);
-  const facts = endFacts(read, namer, { evolutions, sides, ended });
+  const facts = endFacts(read, namer, { evolutions, sides, ended, faintReasons: true });
   return [...parts, ...(facts ? [facts] : [])].join(' ');
 }
 
@@ -1020,13 +1079,22 @@ export function maskNotes(read, namer, sides = {}) {
   return (read.masked ?? []).map(m => `${ownedText(m, monText(looks(m), namer), who)} is really ${monText(m.real, namer)}, disguised by ${namer.abilities('Illusion')}.`);
 }
 
-export function endFacts(read, namer, { evolutions = [], sides = {}, ended = false } = {}) {
+export function endFacts(read, namer, { evolutions = [], sides = {}, ended = false, faintReasons = false } = {}) {
   const s = read.summary;
   const who = sidesOf(read, sides, namer);
 
-  const mon = m => monName(ended && m?.secret ? { ...m, species: m.secret.species, nick: m.secret.nick, secret: null } : m, namer, who);
+  const revealed = m => ended && m?.secret ? { ...m, species: m.secret.species, nick: m.secret.nick, secret: null } : m;
+  const mon = m => monName(revealed(m), namer, who);
+  const fainted = m => {
+    const name = mon(m);
+    if (!faintReasons || !m.by) return name;
+
+    const { effect, user, move, z } = m.by;
+    const reason = effect ?? `${userText(revealed(user), namer, who)}'s ${z ? zMoveName(move, namer) : namer.moves(move)}`;
+    return `${name} by ${reason}`;
+  };
   const parts = ended ? endReveals(read, namer, sides) : [];
-  if (s.fainted.length) parts.push(`Fainted: ${s.fainted.map(mon).join(', ')}.`);
+  if (s.fainted.length) parts.push(`Fainted: ${s.fainted.map(fainted).join(', ')}.`);
   if (s.caught) parts.push(`Caught: ${mon(s.caught.mon)} with ${namer.items(s.caught.ball)}.`);
   else if (s.ran) parts.push('Ran away.');
   const evolved = evolutions.filter(e => e?.evolved === true);

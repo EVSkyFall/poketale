@@ -1,4 +1,5 @@
 import { outsideStatus } from './era.mjs';
+import { separateFoeGimmicks } from './seats.mjs';
 
 export function injectStatus(battle, pokemon, status, { sleepTurns, freezeTurns } = {}) {
 
@@ -227,31 +228,65 @@ export function blockDynamax(battle) {
 	eachSide(battle, 'dynamaxBlocked', side => { if (!Object.hasOwn(side, 'canDynamaxNow')) side.canDynamaxNow = () => false; });
 }
 
+const holds = (pokemon, gimmick) => pokemon?.m?.heldGimmick === gimmick;
+const unlessHeld = (gimmick, original, none) => Object.assign(function (pokemon) { return holds(pokemon, gimmick) ? original.call(this, pokemon) : none; }, { blocked: true });
+
+export function openHeld(pokemon) {
+	const { actions } = pokemon.battle;
+	for (const name of ['canMegaEvo', 'canMegaEvoX', 'canMegaEvoY', 'canUltraBurst']) if (pokemon[name] === null && actions[name]?.blocked) pokemon[name] = actions[name](pokemon);
+	if (pokemon.canMegaEvo) pokemon.canTerastallize = null; // as the engine has it where Mega Evolution is open
+}
+
+export function restrictTrainerGimmicks(pokemon, list) {
+	pokemon.m.trainerGimmicks = [...list];
+	if (!list.includes('mega')) pokemon.canMegaEvo = pokemon.canMegaEvoX = pokemon.canMegaEvoY = null;
+	else if (!pokemon.canMegaEvo && pokemon.battle.gen < 6) {
+		pokemon.canMegaEvo = rayquazaMega(pokemon.battle.dex, pokemon.baseSpecies, pokemon.baseMoves, pokemon.getItem());
+		if (pokemon.canMegaEvo) pokemon.canTerastallize = null;
+	}
+	if (!list.includes('ultra')) pokemon.canUltraBurst = null;
+	if (!list.includes('tera')) pokemon.canTerastallize = null;
+}
+
+export function guardTrainerGimmicks(battle) {
+	const { actions } = battle;
+	if (actions.canZMove.trainerGimmicks) return;
+	for (const [name, kind] of [['canZMove', 'z'], ['canMegaEvo', 'mega'], ['canMegaEvoX', 'mega'], ['canMegaEvoY', 'mega'],
+		['canUltraBurst', 'ultra'], ['canTerastallize', 'tera']]) {
+		const original = actions[name];
+		if (!original) continue;
+		actions[name] = Object.assign(function (pokemon, ...args) {
+			return pokemon.m.trainerGimmicks && !pokemon.m.trainerGimmicks.includes(kind)
+				? (kind === 'z' ? undefined : null) : original.call(this, pokemon, ...args);
+		}, { trainerGimmicks: true });
+	}
+	const getZMove = actions.getZMove;
+	actions.getZMove = function (move, pokemon, skipChecks) {
+		return skipChecks || (pokemon.m.trainerGimmicks?.includes('z') ?? true)
+			? getZMove.call(this, move, pokemon, skipChecks) : undefined;
+	};
+}
+
 export function blockZMoves(battle) {
 	const { actions } = battle;
 	if (actions.canZMove.blocked) return;
 	const getZMove = actions.getZMove;
-	const canZMove = () => undefined;
-	canZMove.blocked = true;
-	actions.canZMove = canZMove;
+	actions.canZMove = unlessHeld('z', actions.canZMove, undefined);
 	actions.getZMove = function (move, pokemon, skipChecks) {
-		return skipChecks ? getZMove.call(this, move, pokemon, skipChecks) : undefined;
+		return skipChecks || holds(pokemon, 'z') ? getZMove.call(this, move, pokemon, skipChecks) : undefined;
 	};
 }
 
 export function blockUltraBurst(battle) {
 	const { actions } = battle;
 	if (actions.canUltraBurst.blocked) return;
-	const canUltraBurst = () => null;
-	canUltraBurst.blocked = true;
-	actions.canUltraBurst = canUltraBurst;
+	actions.canUltraBurst = unlessHeld('z', actions.canUltraBurst, null);
 }
 
 export function blockMegaEvo(battle) {
 	const { actions } = battle;
 	if (actions.canMegaEvo?.blocked) return;
-	const none = Object.assign(() => null, { blocked: true });
-	for (const name of ['canMegaEvo', 'canMegaEvoX', 'canMegaEvoY']) if (actions[name]) actions[name] = none;
+	for (const name of ['canMegaEvo', 'canMegaEvoX', 'canMegaEvoY']) if (actions[name]) actions[name] = unlessHeld('mega', actions[name], null);
 }
 
 export function blockTerastallize(battle) {
@@ -340,8 +375,13 @@ export function allowDynamax(battle) {
 	if (battle.runAction.dynamax) return;
 	const runAction = battle.runAction;
 	battle.runAction = Object.assign(function (action) {
+		const separate = action.choice === 'runDynamax' && separateFoeGimmicks(action.pokemon.side);
+		const ally = separate ? action.pokemon.side.allySide : null;
+		const allyUsed = ally?.dynamaxUsed;
 		const out = runAction.call(this, action);
 		if (action.choice === 'runDynamax') {
+			// Showdown marks both allies as used. Keep the other trainer's own use.
+			if (ally) ally.dynamaxUsed = allyUsed;
 			action.pokemon.m.gimmick = 'dynamax';
 			action.pokemon.canTerastallize = null;
 		} else if (action.choice === 'terastallize' && action.pokemon.terastallized) action.pokemon.m.gimmick = 'tera';
@@ -367,7 +407,11 @@ export function allowDynamax(battle) {
 			for (const pokemon of side.pokemon) {
 				const getDynamaxRequest = pokemon.getDynamaxRequest;
 				pokemon.getDynamaxRequest = function (skipChecks) {
-					if (!skipChecks && (this.terastallized || this.m.gimmick === 'tera')) return undefined;
+					if (!skipChecks) {
+						const marked = this.m.trainerGimmicks;
+						const usedByAlly = marked && this.side.allySide?.dynamaxUsed && !separateFoeGimmicks(this.side);
+						if (this.terastallized || this.m.gimmick === 'tera' || usedByAlly || (marked && !marked.includes('dynamax'))) return undefined;
+					}
 					return getDynamaxRequest.call(this, skipChecks);
 				};
 			}

@@ -53,11 +53,15 @@ export function ownerSpellings(state, dex, info, speciesOf = () => null) {
   const owner = String(info?.owner ?? '').trim();
   if (!owner) return [];
   const species = info.effect === 'cheer' ? speciesOf(owner) : null;
-  return [...new Set([owner, ...(species ? speciesNames(dex, species) : []), ...(namedPerson(namedTrainer({ name: owner })) ?? [])])];
+  return [...new Set([owner, ...(species ? speciesNames(dex, species) : []), ...(namedPerson(namedOwner(owner, { tokens: !!info.namedTokens })) ?? [])])];
 }
 
-export function characterName(owner, lang) {
-  const person = namedPerson(namedTrainer({ name: owner }));
+const namedOwner = (owner, { tokens = false } = {}) => namedTrainer({ name: owner, ...(tokens ? {} : { oldNamed: true }) });
+
+export const ownerTokens = (owner, rule) => !!rule && !!String(owner ?? '').trim() && namedOwner(owner, { tokens: true }) !== namedOwner(owner);
+
+export function characterName(owner, lang, { tokens = false } = {}) {
+  const person = namedPerson(namedOwner(owner, { tokens }));
   return person ? person[lang === 'en' ? 1 : 0] : String(owner ?? '').trim();
 }
 
@@ -71,8 +75,8 @@ const GENERIC = new Set(['ko', 'en'].flatMap(lang => ['spec.foe', 'spec.foePartn
 /** Whether a trainer name binds: a name of its own, not a nameless side's */
 export const realTrainer = name => !!norm(name) && !GENERIC.has(norm(name));
 
-export function ownsTrainer(owner, name, { titles = false, japanese = false } = {}) {
-  const reading = { oldTitles: !titles, oldJapanese: !japanese };
+export function ownsTrainer(owner, name, { titles = false, japanese = false, tokens = false } = {}) {
+  const reading = { oldTitles: !titles, oldJapanese: !japanese, oldNamed: !tokens };
   if (!realTrainer(name) || !trainerKey(owner, reading)) return false;
   if (trainerKey(owner, reading) === trainerKey(name, reading)) return true;
   const person = namedTrainer({ name, ...reading });

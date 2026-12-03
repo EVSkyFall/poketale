@@ -11,10 +11,10 @@ import { waitingTrainer, battleShape } from '../engine/core.mjs';
 import { HYPER_TRAIN_LEVEL, OUTSIDE_ITEMS, REPELS, Z_RING_NAMES, DYNAMAX_BAND_NAMES, isZCrystalId, steedBase, formMoveOwners, EXP_SHARE } from './items.mjs';
 import { say } from './screen-text.mjs';
 import { isCustomItem, itemId, customInfo, addCustomItem, tidyCustomItems, storyDisc, itemAs } from './custom-items.mjs';
-import { TOOL_EFFECTS, ownerMonOf } from './tools.mjs';
+import { TOOL_EFFECTS, ownerMonOf, ownerTokens } from './tools.mjs';
 import { PARTY_MAX, MAX_LEVEL, MAX_MOVES, MAX_IV, EV_STAT_MAX, EV_TOTAL_MAX, OT_NAME_MAX, BOX_NAME_MAX, PLAYER_NAME } from './rules.mjs';
 import { bossBgm, personalName } from './named.mjs';
-import { foeGimmicks as foeGimmicksOf, dynamaxHere, gimmicksFor } from './gimmicks.mjs';
+import { foeGimmicks as foeGimmicksOf, dynamaxHere, gimmicksFor, heldGimmick, trainerGimmicks, writtenMegaSet } from './gimmicks.mjs';
 import { outcomeOf } from './outcome.mjs';
 import { opponentPicture, foePartnerPicture } from './trainer-look.mjs';
 import { readStored, isRecord } from './stored.mjs';
@@ -898,7 +898,9 @@ function keepStoryDiscs(before, after) {
 function takeCustom(state, id, op, ctx, named = true) {
   if (op.custom) {
     const ownerMon = op.custom.owner ? ownerMonOf(state, ctx.sim.Dex, op.custom.owner) : null;
-    addCustomItem(state, id, { ...op.custom, ...(ownerMon ? { ownerMon } : {}) }, { story: true });
+
+    const tokens = { namedTokens: ownerTokens(op.custom.owner, ruleValues(ctx).namedTokens011) };
+    addCustomItem(state, id, { ...op.custom, ...(ownerMon ? { ownerMon } : {}), ...tokens }, { story: true });
   }
   if (named && isCustomItem(id) && !customInfo(state, id)) fail('itemNoName');
 }
@@ -2047,8 +2049,13 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
   const format = formatid || stateFormat(state), champions = formatRules(sim, format).champions;
   const p1 = playerTeam(state, ctx, champions);
 
-  const past = pairPast(sim, battle.team, trainersOf(state)[trainerKey(battle)]?.team ?? []);
-  const p2 = battle.team.map((teamSet, i) => blockMember(sim, teamSet, `foe-${i + 1}`, past[i]));
+  const rules = ruleValues(ctx);
+  const rows = !!rules.gimmickRows011 && myGimmicks != null, bossDynamax = !!rules.dmaxBoss011;
+  const written = rows && rules.writtenGimmick012 && !battle.wild && !battle.raid;
+  const readTeam = team => written ? team.map(set => writtenMegaSet(sim.Dex, set)) : team;
+  const foeSets = readTeam(battle.team);
+  const past = pairPast(sim, foeSets, trainersOf(state)[trainerKey(battle)]?.team ?? []);
+  const p2 = foeSets.map((teamSet, i) => blockMember(sim, teamSet, `foe-${i + 1}`, past[i]));
 
   if (battle.wild && ruleValues(ctx).wildHiddenAbility) {
     for (const member of p2) {
@@ -2059,36 +2066,58 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
 
   if (wildBoss(battle, ctx)) for (const member of p2) member.set.perfectIvs = Math.max(member.set.perfectIvs ?? 0, WILD_BOSS_PERFECT_IVS);
 
+  const allySets = battle.partner && readTeam(battle.partner.team);
   const partner = battle.partner && { name: battle.partner.name || say(ctx.lang, 'spec.partner'),
-    team: battle.partner.team.map((teamSet, i) => blockMember(sim, teamSet, `ally-${i + 1}`, null)) };
+    team: allySets.map((teamSet, i) => blockMember(sim, teamSet, `ally-${i + 1}`, null)) };
 
   const partners = battle.partners?.length > 1 ? battle.partners.map((group, k) => ({ name: group.name || say(ctx.lang, 'spec.partner'),
     team: group.team.map((teamSet, i) => blockMember(sim, teamSet, `ally${k + 1}-${i + 1}`, null)) })) : null;
 
   const second = battle.foePartner && foePartnerPicture(battle, picture);
+  const foePartnerSets = battle.foePartner && readTeam(battle.foePartner.team);
   const foePartner = battle.foePartner && { name: battle.foePartner.name || say(ctx.lang, 'spec.foePartner'),
-    team: battle.foePartner.team.map((teamSet, i) => blockMember(sim, teamSet, `foe2-${i + 1}`, null)),
+    team: foePartnerSets.map((teamSet, i) => blockMember(sim, teamSet, `foe2-${i + 1}`, null)),
     ...(second.sprite ? { trainerSprite: second.sprite } : {}), ...(second.silhouette ? { trainerSilhouette: true } : {}) };
 
   const regionRule = !!ruleValues(ctx).battleRegion;
   const region = regionRule ? battleRegion({ block: battle.region ?? null, status: status?.region ?? null, earlier: earlierRegion, blockFirst }) : status?.region ?? null;
-
-  const rows = !!ruleValues(ctx).gimmickRows011 && myGimmicks != null, bossDynamax = !!ruleValues(ctx).dmaxBoss011;
 
   const apart = rows && rowsApart(ctx.battleRule, ruleValues(ctx));
 
   const rowRule = champions ? 'champions' : ctx.formGen ?? DEFAULT_GEN;
 
   const unknownRogue = regionRule && (!rows || !ruleValues(ctx).regionNone011);
-  const gimmicks = foeGimmicksOf(sim.Dex, foeGimmicks, { battle, region, seed, levelUp: ctx.levelUp, p2, partner: partner?.team, foePartner: foePartner?.team, unknownRogue,
+  const gimmicks = written ? {} : foeGimmicksOf(sim.Dex, foeGimmicks, { battle, region, seed, levelUp: ctx.levelUp, p2, partner: partner?.team, foePartner: foePartner?.team, unknownRogue,
     gen: ctx.formGen ?? null, rows, rule: rowRule, bossDynamax });
   const here = dynamaxHere(battle, region, { bossOnly: bossDynamax });
   const mine = rows ? gimmicksFor(myGimmicks, { rule: rowRule, region, dynamax: here }) : null;
+  if (written) {
+    const mark = (team, sets, trainer, boss, dynamax) => trainerGimmicks(sim.Dex, team, sets, foeGimmicks, {
+      trainer: { ...battle, ...trainer }, strong: boss, region, rule: rowRule, dynamax, seed, levelUp: ctx.levelUp,
+    });
+    const boss = !!battle.boss;
+    const dynamax = dynamaxHere(battle, region, { bossOnly: true });
+    p2.splice(0, p2.length, ...mark(p2, foeSets, battle, boss, dynamax));
+    if (foePartner) foePartner.team = mark(foePartner.team, foePartnerSets, battle.foePartner, boss, dynamax);
+    if (partner) partner.team = mark(partner.team, allySets, battle.partner, false, false);
+  }
+  const allowed = written ? [p2, partner?.team, foePartner?.team].flatMap(team => team?.flatMap(member => member.trainerGimmicks) ?? []) : null;
 
-  const open = rows ? [...new Set([...mine, ...(gimmicks.foeGimmick && gimmicks.foeGimmick !== 'none' ? [gimmicks.foeGimmick] : []), ...(gimmicks.foeGimmick === 'z' ? ['ultra'] : [])])] : null;
+  const legacyFoe = gimmicks.foeGimmick && gimmicks.foeGimmick !== 'none' ? [gimmicks.foeGimmick] : [];
+  if (gimmicks.foeGimmick === 'z') legacyFoe.push('ultra');
+  const open = rows ? [...new Set([...mine, ...(allowed ?? legacyFoe)])] : null;
   if (gimmicks.p2) p2.splice(0, p2.length, ...gimmicks.p2);
   if (gimmicks.partner) partner.team = gimmicks.partner;
   if (gimmicks.foePartner) foePartner.team = gimmicks.foePartner;
+
+  if (!written && rows && ruleValues(ctx).heldGimmick011) {
+    const marked = team => team.map(member => { const held = heldGimmick(sim.Dex, member.set, rowRule); return held ? { ...member, heldGimmick: held } : member; });
+    if (!battle.wild) {
+      p2.splice(0, p2.length, ...marked(p2));
+      if (foePartner) foePartner.team = marked(foePartner.team);
+    }
+    if (partner) partner.team = marked(partner.team);
+  }
   const pointsRule = champions && !!ruleValues(ctx).champPoints011;
   if (pointsRule) {
     foePoints(sim.Dex, p2, !!battle.wild, seed);
@@ -2113,6 +2142,8 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
       ...(battle.oldTitles ? {} : { namedTitles: true }),
 
       ...(battle.oldJapanese ? {} : { namedJapanese: true }),
+
+      ...(battle.oldNamed ? {} : { namedTokens: true }),
       // safari: a wild battle's Bag shows Safari Balls only (director/bag.js)
       env: { night: time === 'night', cave: CAVE_BIOMES.has(place), water: WATER_BIOMES.has(place), ...(safariZone ? { safari: true } : {}) },
     },
@@ -2138,6 +2169,7 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
     dynamaxBand: hasDynamaxBand(state),
     dynamaxHere: here,
 
+    ...(written ? { writtenGimmick012: true } : {}),
     ...(rows ? { gimmicksOpen: open, myGimmicks: mine, ...(champions && mine.includes('mega') ? { megaFree: true } : {}) } : {}),
     writtenForms: true,
     ...(ctx.formGen ? { formGen: ctx.formGen } : {}),

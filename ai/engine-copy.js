@@ -1,3 +1,4 @@
+import { separateFoeGimmicks } from '../engine/seats.mjs';
 import { COPY_STRIP_KEYS, installOnCopy } from '../engine/extensions.mjs';
 import { chooseEach, battleFromJSON } from '../engine/showdown-compat.mjs';
 import { enemyItemOf } from '../engine/bag.mjs';
@@ -40,7 +41,7 @@ export function applyGimmick(copy, sideId, gimmick, position = 0) {
   else if (gimmick === 'dynamax') {
     user.addVolatile('dynamax');
     user.side.dynamaxUsed = true;
-    if (user.side.allySide) user.side.allySide.dynamaxUsed = true;
+    if (user.side.allySide && !separateFoeGimmicks(user.side)) user.side.allySide.dynamaxUsed = true;
     user.m.gimmick = 'dynamax';
     user.canTerastallize = null;
   }

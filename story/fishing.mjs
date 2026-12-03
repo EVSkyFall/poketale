@@ -10,7 +10,9 @@ import { battlesOff } from './battles-off.mjs';
 import { rulesAt } from './setting-changes.mjs';
 import { badgeBand, withinBand } from './wild-bands.mjs';
 import { fishStrength, rarityOf } from './fish-game.mjs';
-import { WILD_MISS_PERCENT, fallbackLevel, tableLevel, wildTarget, badgeCap } from './wild-level.mjs';
+import { WILD_MISS_PERCENT, wildLevel, wildMode, badgeCap } from './wild-level.mjs';
+import { chatRowsAt } from './battle-rule.mjs';
+import { otherBotChat } from './compat.mjs';
 
 export const RODS = Object.freeze(Object.keys(OUTSIDE_ITEMS).filter(id => isRod(id)).sort((a, b) => rodGrade(a) - rodGrade(b)));
 
@@ -162,7 +164,7 @@ export function castResult({ seed, rod, where, levels, chain = 1, band = null, j
   const list = fishRows(where, band);
 
   const table = !!wild && !!where?.place;
-  const level = !wild ? fishLevel(levels, seed) : table ? null : fallbackLevel(levels, seed, wild.cap ?? Infinity);
+  const level = !wild ? fishLevel(levels, seed) : table ? null : wildLevel({ mode: wild.mode, levels, seed, cap: wild.cap ?? Infinity });
   const pool = table ? fishWeights(list, grade, null) : evolvedWeights(fishWeights(list, grade, level), level, where?.region ?? null);
   const species = pick(pool, `${seed}:species`);
   if (table) {
@@ -170,7 +172,7 @@ export function castResult({ seed, rod, where, levels, chain = 1, band = null, j
     const span = forRod.length ? forRod : own;
     const min = Math.min(...span.map(r => r[2])), max = Math.max(...span.map(r => r[3]));
     const total = pool.reduce((sum, [, w]) => sum + w, 0);
-    return { species, level: tableLevel(min, max, seed, wildTarget(levels, wild.cap ?? Infinity)), shiny: chainShiny(chain, seed), ivs: fishIvs(seed),
+    return { species, level: wildLevel({ mode: wild.mode, range: [min, max], levels, seed, cap: wild.cap ?? Infinity }), shiny: chainShiny(chain, seed), ivs: fishIvs(seed),
       share: total > 0 ? (pool.find(([s]) => s === species)?.[1] ?? 0) / total : 1 };
   }
   const total = pool.reduce((sum, [, w]) => sum + w, 0);
@@ -236,7 +238,11 @@ export function fishChain(chat, at, casts) {
 
 export const fishBand = (chat, at, where, state, now = Date.now()) => (!where.place && state && rulesAt(chat)(at, now).fishBand011 ? badgeBand(state, where.region) : null);
 
-export function fishCast(chat, { rod, bag = {}, quiet = true, levels = [], actions = [], speciesName = id => id, bstOf = () => null, state = null, now = Date.now() }) {
+export const wildModeAt = (chat, at, { masked = false, now = Date.now() } = {}) =>
+  wildMode(chatRowsAt(chat)(at, now, true)?.level ?? 'base', { other: !!otherBotChat(chat), masked });
+
+export function fishCast(chat, { rod, bag = {}, quiet = true, levels = [], actions = [], speciesName = id => id, bstOf = () => null, state = null, now = Date.now(),
+  masked = false }) {
   if (!isRod(rod)) return { why: 'unknown' };
   if (!(bag?.[rod] > 0)) return { rule: 'state.notInBag' };
   if (!quiet) return { why: 'replying' };
@@ -250,7 +256,7 @@ export function fishCast(chat, { rod, bag = {}, quiet = true, levels = [], actio
   const seed = fishSeed(id, n);
   const rules = rulesAt(chat)(at, now);
 
-  const wild = rules.wildLevel011 ? { cap: state ? badgeCap(state, where.region) : Infinity } : null;
+  const wild = rules.wildLevel011 ? { cap: state ? badgeCap(state, where.region) : Infinity, mode: wildModeAt(chat, at, { masked, now }) } : null;
   const result = castResult({ seed, rod, where, levels, chain, band: fishBand(chat, at, where, state, now), junkOnly: rules.fishJunk011, wild });
   const place = fishWater(latestScene(chat, at)?.place);
   const block = result.species ? fishBlock({ name: speciesName(result.species), level: result.level, shiny: result.shiny, ivs: result.ivs }, place) : null;

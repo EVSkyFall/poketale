@@ -236,7 +236,8 @@ export const denWishRecord = ({ at, key, place }) => ({ at, key, n: 0, got: 'den
 export function raidSpec(spec, den, { myRows = null, rule = null } = {}) {
   const mine = myRows ? gimmicksFor(myRows, { rule, region: 'galar', dynamax: true }) : null;
 
-  const partners = (spec.partners?.length > 1 ? spec.partners : spec.partner ? [spec.partner] : []).filter(p => p?.team?.length).slice(0, RAID.partnerSlots.value.length - 1);
+  const partners = (spec.partners?.length > 1 ? spec.partners : spec.partner ? [spec.partner] : []).filter(p => p?.team?.length).slice(0, RAID.partnerSlots.value.length - 1)
+    .map(p => ({ ...p, team: p.team.map(({ heldGimmick: _, ...member }) => member) })); // a raid's partners use no gimmick of their own (director/index.js)
   const { partners: _, partner: __, double: ___, ...rest } = spec;
   return { ...rest, raid: { stars: den.stars, slots: RAID.slots.value }, wild: true, dynamaxHere: true, ...(partners.length ? { partner: partners } : {}),
     ...(mine ? { myGimmicks: mine, gimmicksOpen: [...new Set([...(spec.gimmicksOpen ?? []), ...mine, 'dynamax'])] } : {}) };

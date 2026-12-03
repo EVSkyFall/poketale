@@ -254,7 +254,8 @@ function toolTarget(battle, owner) {
 	const foes = foesOut(battle);
 	const titles = !!battle.storyBag?.options?.namedTitles;
 	const japanese = !!battle.storyBag?.options?.namedJapanese; // a battle started from the rule namedJapanese (the same)
-	const trainer = [...new Set(foes.map(trainerName))].find(t => ownsTrainer(owner, t, { titles, japanese }));
+	const tokens = !!battle.storyBag?.options?.namedTokens; // a battle started from the rule namedTokens011 (the same)
+	const trainer = [...new Set(foes.map(trainerName))].find(t => ownsTrainer(owner, t, { titles, japanese, tokens }));
 	return trainer ? { trainer, pokemon: foes.find(foe => trainerName(foe) === trainer) } : null;
 }
 const sameTarget = (effect, bound) => effect.trainer === bound.trainer;

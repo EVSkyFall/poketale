@@ -8,6 +8,7 @@ import { customText, customInfo, ownerName } from './custom-items.mjs';
 import { TOOL_EFFECTS } from './tools.mjs';
 import { battleStatusLines, actRules, genLineRows } from './act-prompts.mjs';
 import { GENS, DEFAULT_GEN } from '../engine/rules.mjs';
+import { engineHas } from '../engine/generation.mjs';
 import { gimmicksFor } from './gimmicks.mjs';
 import { levelIn } from './chat-rules.mjs';
 
@@ -353,7 +354,31 @@ export const genLine = gen => `- Battles in this story follow Generation ${gen} 
 export { genLineRows };
 const rowsLines = gen => genLineRows(gen);
 
-const withGenLine = (entry, gen, rows = false) => (gen ? entry.replace(FIELDS_END, `\n${rows ? rowsLines(gen) : genLine(gen)}${FIELDS_END}`) : entry);
+export const GEN_LINE_NORMALLY = gen => `- Battles in this story follow Generation ${gen} rules, so Battle Blocks normally use only the Pokémon, moves, items and battle gimmicks that generation has. When the story or roleplay calls for a Pokémon or item from another generation, use it.`;
+export const GEN_LINE_ROWS_NORMALLY = gen => `- Battles in this story follow Generation ${gen} rules, so Battle Blocks normally use only the Pokémon, moves and items that had appeared by Generation ${gen}. When the story or roleplay calls for a Pokémon or item from another generation, use it.`;
+
+export const HELD_LINE = " This includes Mega Evolution and Z-Moves: when the story has a Trainer use one, write the Mega Stone or Z-Crystal as that Pokémon's item. Ordinary Trainers do not have them.";
+
+export const genLineHeld = (gen, rows = false) => (rows ? `${GEN_LINE_ROWS_NORMALLY(gen)}${engineHas(gen, 'mega') ? HELD_LINE : ''}` : GEN_LINE_NORMALLY(gen));
+
+export const WRITTEN_FIELDS = "- tera, dynamax: Only on a Pokémon that uses the gimmick in this battle, one per Trainer for each gimmick. tera and its Tera Type (e.g., tera Fire) means it Terastallizes; dynamax, with no value, means it Dynamaxes (e.g., pokemon: Snorlax Lv50 | dynamax); gigantamax before its species means it Gigantamaxes. Leave them off every other Pokémon.";
+
+export const WRITTEN_LINE = " This includes Mega Evolution, Z-Moves, Terastallization and Dynamax: when the story has a Trainer use one, mark that Pokémon (its Mega Stone or Z-Crystal as its item, tera and its type, dynamax, or gigantamax before its species). Ordinary Trainers do not have them.";
+
+export const WRITTEN_EARLY_LINE = " This includes Terastallization and Dynamax: when the story has a Trainer use one, mark that Pokémon (tera and its type, dynamax, or gigantamax before its species). Ordinary Trainers do not have them.";
+const withWrittenFields = entry => entry.replace(/^(- pokemon: .*gender, shiny), tera(, ivs .*)$/m, (_, before, after) =>
+  `${before}${after}\n${WRITTEN_FIELDS}`);
+
+const genLineOf = (gen, rows, normally = false) => (normally ? genLineHeld(gen, rows) : rows ? rowsLines(gen) : genLine(gen));
+export function genLineWritten(gen) {
+  const line = engineHas(gen, 'mega') ? WRITTEN_LINE : WRITTEN_EARLY_LINE;
+  return gen ? `${GEN_LINE_ROWS_NORMALLY(gen)}${line}` : `-${line}`;
+}
+
+function withGenLine(entry, gen, rows = false, normally = false, written = false) {
+  if (written && rows) return withWrittenFields(entry).replace(FIELDS_END, `\n${genLineWritten(gen)}${FIELDS_END}`);
+  return gen ? entry.replace(FIELDS_END, `\n${genLineOf(gen, rows, normally)}${FIELDS_END}`) : entry;
+}
 
 export const ORIGINAL_LINE = "- Opponents' levels follow the original games, not {{user}}'s party, even when {{user}} is far ahead: a Trainer has the levels Trainers have at that place in the games, and Gym Leaders, Elite Four members and Champions bring their original levels and teams. A Trainer's ace is a few levels above the rest of the team.";
 
@@ -389,8 +414,8 @@ const strengthOf = (other, rule) => {
   return !other && lines.length ? [LEVEL_RANGE_LINE, ...lines] : lines;
 };
 
-export const battleBlockPart = (gen, rows = false, other = false) => (other ? blockPart(withGenLine(BATTLE_ENTRY_SCENE, gen, rows))
-  : gen ? blockPart(withGenLine(BATTLE_ENTRY, gen, rows)) : BATTLE_BLOCK_PART);
+export const battleBlockPart = (gen, rows = false, other = false, normally = false, written = false) => (other ? blockPart(withGenLine(BATTLE_ENTRY_SCENE, gen, rows, normally, written))
+  : gen || written ? blockPart(withGenLine(BATTLE_ENTRY, gen, rows, normally, written)) : BATTLE_BLOCK_PART);
 
 export const DEN_VAR = '$pkb_den';
 export const denLine = ({ stars, rare }) => `- Today a Max Raid den is glowing nearby (${stars}★, a ${rare ? 'purple' : 'red'} beam of light). Show it only in a response that ends with a Zone Block, as {{user}} heads out into the wild; that Zone Block's card opens the raid, so the den needs no Battle Block of its own. A battle or event already under way comes first.`;
@@ -445,10 +470,10 @@ const entriesOf = (battle, change = CHANGE_ENTRY, other = false, game = false) =
 
 const MAINLINE_LORE = Object.freeze({ gen: null, dynamax: true });
 
-export const loreRuleOf = (value, gen, myGimmicks = null) => (myGimmicks
+export const loreRuleOf = (value, gen, myGimmicks = null, normally = false) => ({ ...(myGimmicks
   ? { gen: Number.isInteger(gen) ? gen : null, rows: true,
     dynamax: gimmicksFor(myGimmicks, { rule: value === 'champions' ? 'champions' : gen ?? DEFAULT_GEN, region: 'galar', dynamax: true }).includes('dynamax') }
-  : { gen: Number.isInteger(gen) ? gen : null, dynamax: value === 'mainline' || gen === 8 });
+  : { gen: Number.isInteger(gen) ? gen : null, dynamax: value === 'mainline' || gen === 8 }), ...(normally ? { normally: true } : {}) });
 
 export const LORE_ENTRIES = entriesOf(BATTLE_ENTRY);
 
@@ -459,11 +484,13 @@ export function loreEntries(other, rule = MAINLINE_LORE) {
   const gen = rule?.gen ?? null, dynamax = rule?.dynamax !== false, rows = rule?.rows === true, lang = langKey(rule?.lang), tools = rule?.tools === true;
   const game = !!other && rule?.game === true;
   const ranks = !other && rule?.ranks === true;
+  const normally = rule?.normally === true;
+  const written = rows && rule?.written === true;
   const strength = strengthOf(other, rule), plain = sameLines(strength, STRENGTH_DEFAULT[!!other]);
-  if (gen === null && dynamax && lang === 'ko' && !tools && plain && !game && !ranks) return other ? LORE_ENTRIES_OTHER : LORE_ENTRIES;
-  const key = `${!!other}:${gen}:${dynamax}:${rows}:${lang}:${tools}:${strength.join('\n')}:${game}:${ranks}`;
+  if (gen === null && dynamax && lang === 'ko' && !tools && plain && !game && !ranks && !written) return other ? LORE_ENTRIES_OTHER : LORE_ENTRIES;
+  const key = `${!!other}:${gen}:${dynamax}:${rows}:${lang}:${tools}:${strength.join('\n')}:${game}:${ranks}:${normally ? 'normally' : ''}:${written}`;
   if (!ruleEntries.has(key)) {
-    ruleEntries.set(key, entriesOf(withGenLine(withStrength(other ? BATTLE_ENTRY_OTHER : BATTLE_ENTRY, other, strength), gen, rows),
+    ruleEntries.set(key, entriesOf(withGenLine(withStrength(other ? BATTLE_ENTRY_OTHER : BATTLE_ENTRY, other, strength), gen, rows, normally, written),
       changeEntry({ lang, tools, dynamax, other: !!other, ranks }), !!other, game));
   }
   return ruleEntries.get(key);

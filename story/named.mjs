@@ -1,5 +1,6 @@
 import named from '../data/named-trainers.json' with { type: 'json' };
 import { norm } from './norm.mjs';
+import { wholeName } from './whole-words.mjs';
 import { poolBounds } from './trainer-pool.mjs';
 
 const TITLES = new Set(named.titles);
@@ -72,9 +73,56 @@ function stripName({ wild = false, name, trainerClass, oldTitles = false, oldJap
   return { hit: null, rest };
 }
 
-export const namedTrainer = battle => stripName(battle).hit;
+const MATCHERS = new WeakMap();
+const matchersOf = names => {
+  if (!MATCHERS.has(names)) MATCHERS.set(names, Object.entries(names).map(([flat, key]) => ({ key, first: flat[0], re: wholeName(flat, { endings: HONORIFIC_SUFFIX, flags: 'g' }) })));
+  return MATCHERS.get(names);
+};
+const ALL_TITLES = new Set([...TITLES, ...MORE_TITLES]);
+const readName = (name, names) => String(name).normalize('NFKC').toLowerCase().replace(/♀/g, 'f').replace(/♂/g, 'm').split(SPLIT_JA)
+  .flatMap(w => titleNo(w, ALL_TITLES)).map(w => { const key = norm(w), bare = jaUnsuffixed(key, names); return bare === key ? w : bare; }).join(' ');
 
-export const namedIn = (battle, names, ja = {}) => stripName(battle, names, ja).hit;
+const TRAILING = new Set([...HONORIFICS, ...ALL_TITLES]);
+const trailing = run => TRAILING.has(run) || HONORIFIC_SUFFIX.some(s => run.length > s.length && run.endsWith(s) && TRAILING.has(run.slice(0, -s.length)));
+
+const JA_TRAILING = new Set(JA_HONORIFICS.map(norm));
+const trailingJa = run => JA_TRAILING.has(run) || trailing(run);
+const POSSESSIVE = /^['’]s(?![\p{L}\p{N}])/u;
+
+const lastWord = (rest, ok = trailing) => {
+  const own = rest.replace(POSSESSIVE, ''), after = own.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (own !== rest) return !after.length;
+  for (let i = 0; i < after.length;) {
+    let n = after.length - i;
+    while (n > 0 && !ok(after.slice(i, i + n).join(''))) n--;
+    if (!n) return false;
+    i += n;
+  }
+  return true;
+};
+
+function wholeNamed(name, names, ja) {
+  const text = readName(name, { ...names, ...ja });
+  const hits = [];
+  for (const [list, ok] of [[matchersOf(names), trailing], [matchersOf(ja), trailingJa]]) {
+    for (const m of list) {
+      if (!text.includes(m.first)) continue;
+      for (const x of text.matchAll(m.re)) hits.push({ key: m.key, at: x.index, end: x.index + x[1].length, last: lastWord(text.slice(x.index + x[0].length), ok) });
+    }
+  }
+  const within = (a, b) => b.at <= a.at && a.end <= b.end && b.end - b.at > a.end - a.at;
+  const kept = hits.filter(a => !hits.some(b => b.key !== a.key && within(a, b)));
+  const keys = new Set(kept.map(h => h.key));
+  return keys.size === 1 && kept.some(h => h.last) ? [...keys][0] : null;
+}
+const titleStripped = battle => !!(battle.oldNamed || battle.oldTitles || battle.oldJapanese);
+
+export const namedTrainer = battle => namedIn(battle, named.names, JAPANESE);
+
+export function namedIn(battle, names, ja = {}) {
+  if (!battle || battle.wild || !battle.name) return null;
+  return titleStripped(battle) ? stripName(battle, names, ja).hit : wholeNamed(battle.name, names, ja);
+}
 
 export const personalName = battle => stripName(battle).rest.map(w => w.text).join(' ');
 

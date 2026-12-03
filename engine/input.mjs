@@ -73,6 +73,7 @@ export function checkSpec(dex, spec) {
 			if (set.dynamaxLevel !== undefined && !(Number.isInteger(set.dynamaxLevel) && set.dynamaxLevel >= 0 && set.dynamaxLevel <= DYNAMAX_LEVEL_MAX)) {
 				fail('set.dynamaxLevel', set.dynamaxLevel, `0~${DYNAMAX_LEVEL_MAX} 정수`);
 			}
+			if (member.trainerGimmicks !== undefined && !isGimmickList(member.trainerGimmicks)) fail('trainerGimmicks', member.trainerGimmicks, '기믹 이름 목록');
 			if (set.gigantamax !== undefined && typeof set.gigantamax !== 'boolean') fail('set.gigantamax', set.gigantamax, 'true·false 중 하나');
 			if (!STATUS_IDS.has(member.status || '')) fail('status', member.status, `${[...STATUS_IDS].filter(Boolean).join('·')} 중 하나`);
 

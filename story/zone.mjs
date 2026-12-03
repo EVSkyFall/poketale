@@ -2,14 +2,14 @@ import ZONE_TABLE from '../data/zone.json' with { type: 'json' };
 import BREEDING from '../data/breeding.json' with { type: 'json' };
 import { seededIndex, messageId, zonesIn, battlesIn, parseBattle, blockScene } from './blocks.mjs';
 import { sceneAt, latestScene } from './scene.mjs';
-import { placeList, findPlace, levelFit, evolvedWeights, castCounts, roll, pick } from './fishing.mjs';
+import { placeList, findPlace, levelFit, evolvedWeights, castCounts, roll, pick, wildModeAt } from './fishing.mjs';
 import { forgeAt, appendBlock } from './forge.mjs';
 import { battlesOff } from './battles-off.mjs';
 import { rulesAt } from './setting-changes.mjs';
 import { repelOn } from './state.mjs';
 import { surveyBattles } from './chat.mjs';
 import { badgeBand, withinBand, firstLevel } from './wild-bands.mjs';
-import { fallbackLevel, tableLevel, wildTarget, badgeCap, badgesOn8 } from './wild-level.mjs';
+import { wildLevel, tableLevel, badgeCap, badgesOn8 } from './wild-level.mjs';
 import { toID } from '../engine/mon.mjs';
 import { zoneRecordOf, isTry, isTell, isPick, blockHash, zoneLedger } from './zone-ledger.mjs';
 import { denAt, denZone, denBlock, denRecord, denWishRecord, denDay } from './dens.mjs';
@@ -228,7 +228,7 @@ export function searchedFields(good, species, level, seed, { dex = null, learnse
   return out;
 }
 
-export function exploreResult({ seed, rows, levels, region = null, search = null, met = new Map(), repel = false, table = false, cap = Infinity, badges = 0 }) {
+export function exploreResult({ seed, rows, levels, region = null, search = null, met = new Map(), repel = false, table = false, cap = Infinity, badges = 0, mode = 'base' }) {
   if (repel) return repelResult(seed, badges);
   let species, level, boss = false;
   if (table) {
@@ -236,9 +236,11 @@ export function exploreResult({ seed, rows, levels, region = null, search = null
     const k = pick(searchWeights(rows.map(([, , , share], k) => [k, share]).filter(([, w]) => w > 0), search, searchLevel(met, search), k => rows[k][0] === search), `${seed}:species`);
     const row = rows[k];
     species = row[0]; boss = row[4] === 1;
-    level = tableLevel(row[1], row[2], seed, wildTarget(levels, cap));
+
+    level = wildLevel({ mode, range: [row[1], row[2]], levels, seed, cap });
+    if (boss) level = Math.max(level, tableLevel(row[1], row[2], seed));
   } else {
-    level = fallbackLevel(levels, seed, cap);
+    level = wildLevel({ mode, levels, seed, cap });
     const weights = evolvedWeights(rows.map(([s, min, max, share]) => [s, share * levelFit(min, max, level)]).filter(([, w]) => w > 0), level, region, ZONE_EVOLUTIONS);
     species = pick(searchWeights(weights, search, searchLevel(met, search)), `${seed}:species`);
   }
@@ -410,7 +412,7 @@ export function denNow(chat, { state = null, actions = [], raids = false, dex = 
 const placeName = (view, where) => where?.place?.en?.[0] ?? view.zone.place ?? '';
 
 export function zoneExplore(chat, { state, actions = [], quiet = true, levels = [], search = null, speciesName = id => id, dex = null, learnset = null, key = null,
-  waited = false, ctx = null } = {}) {
+  waited = false, ctx = null, masked = false, now = Date.now() } = {}) {
   if (battlesOff(chat)) return { why: 'battlesOff' };
 
   const at = key ? zoneAt(chat, key) : quiet ? forgeAt(chat) : -1;
@@ -425,7 +427,7 @@ export function zoneExplore(chat, { state, actions = [], quiet = true, levels = 
   const rows = zoneRows(where, { band: where.place ? null : badgeBand(state, view.region), time: status?.timeOfDay, weather: status?.weather, id: view.id, surf: view.water,
     search: view.search, caught: state?.dex?.caught });
   const result = exploreResult({ seed, rows, levels, region: view.region, search: view.search, met, repel: !!view.repel, table: !!where.place, cap: badgeCap(state, view.region),
-    badges: badgesOn8(state, where.region) });
+    badges: badgesOn8(state, where.region), mode: wildModeAt(chat, at, { masked, now }) });
   const block = result.got === 'battle' ? zoneBlock({ name: speciesName(result.species), level: result.level, shiny: result.shiny, ivs: result.ivs ?? null, boss: !!result.boss,
     ...searchedFields(result, result.species, result.level, seed, { dex, learnset }) }, view.terrain) : null;
 

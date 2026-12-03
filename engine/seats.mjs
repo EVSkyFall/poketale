@@ -6,6 +6,10 @@ export function twinSeat(side) {
 	return side === first ? second : side === second ? first : null;
 }
 
+/** In a written-gimmick tag battle, p2 and p4 can be two different trainers. */
+export const separateFoeGimmicks = side => !!(side.battle.storyWrittenGimmicks && side.battle.gameType === 'multi'
+	&& side.n % 2 === 1 && side.allySide && !twinSeat(side));
+
 /** Whether a side holds two trainers' Pokemon */
 const shared = side => side.pokemon.some(pokemon => pokemon.m.trainer);
 

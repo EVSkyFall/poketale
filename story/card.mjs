@@ -22,7 +22,7 @@ export function placeName(place, lang) {
 
 const speciesName = (species, lang) => shownSpecies(species, lang === 'en' ? 'en' : 'ko');
 
-const subLine = (spec, lang) => placeName(spec.place, lang);
+const subLine = (spec, lang) => (spec.placeName ? String(spec.placeName) : placeName(spec.place, lang));
 
 function wildPair(spec, lang) {
   if (!spec?.wild || !(spec.team?.length > 1)) return null;
@@ -133,7 +133,6 @@ export const CARD_CSS = [
   `.x-risu-pkb-lv{margin-left:1px;font-size:.65em;vertical-align:-.15em;}`,
   `.x-risu-pkb-join{margin:0 .35em;}`,
   `.x-risu-pkb-badge{display:inline-block;flex:none;padding:0 5px;border-radius:4px;font-size:10px;line-height:16px;color:#fff;background:#d8434d;}`,
-  `.x-risu-pkb-badgecls{color:#315a77;background:#e4edf4;box-shadow:inset 0 0 0 1px #a8bccc;}`,
   `.x-risu-pkb-sub{margin-top:2px;font-size:11px;color:#5d7486;}`,
   `.x-risu-pkb-raid{letter-spacing:-1px;}`,
   ...Object.entries(RAID_LOOKS).map(([kind, { band, edge }]) => `.x-risu-pkb-box.x-risu-pkb-raid${kind[0]}:not(.x-risu-pkb-l-locked):not(.x-risu-pkb-l-error)`
@@ -338,10 +337,8 @@ function header(lang, spec, left, right = '', discardKey = null) {
 function titleRow(spec, lang) {
   let badge = '';
   if (spec && !spec.wild) {
+
     if (spec.boss) badge = `<span class="x-risu-pkb-badge">${esc(say(lang, 'card.boss'))}</span>`;
-    else if (spec.trainerClass && !String(spec.name ?? '').includes(spec.trainerClass)) {
-      badge = `<span class="x-risu-pkb-badge x-risu-pkb-badgecls">${esc(spec.trainerClass)}</span>`;
-    }
   }
   return `<div class="x-risu-pkb-title">${titleName(spec, lang)}${badge}</div>`;
 }

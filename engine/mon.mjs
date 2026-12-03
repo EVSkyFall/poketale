@@ -44,10 +44,10 @@ function levelUpMoves(learnset, level, known = () => true) {
 	return moves.length ? moves : [...new Set(learnset.filter(([at, move]) => at === 0 && known(move)).map(([, move]) => move))].slice(-MAX_MOVES);
 }
 
-export function completeSet(dex, set, rng, { levelUp, label = set.species, tera = true, oneSpecial = false, movesUpTo = null } = {}) {
+export function completeSet(dex, set, rng, { levelUp, label = set.species, tera = true, oneSpecial = false, movesUpTo = null, requiredMove = null } = {}) {
 	const out = { ...set };
 	const species = dex.species.get(out.species);
-	const known = move => !movesUpTo || inGen(dex, 'moves', move, movesUpTo);
+	const known = move => !movesUpTo || (requiredMove && toID(move) === requiredMove) || inGen(dex, 'moves', move, movesUpTo);
 	const learnset = learnsetOf(levelUp, species);
 	if (movesUpTo && out.moves?.length && !out.moves.every(known)) {
 		const kept = out.moves.filter(known);

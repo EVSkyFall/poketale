@@ -12,6 +12,10 @@ After installing this file once, future versions can be installed with RisuAI's 
 
 Some battle animation images and sounds are bundled with the plugin. Other images and sounds are loaded at runtime from PokeRogue assets and PokéAPI Pokémon, badge and item sprites on `raw.githubusercontent.com`, and from `play.pokemonshowdown.com`. The plugin has no server of its own.
 
+## Version 0.1.2
+
+Fixes slowdowns in chats of other bots, lets the story choose Mega Evolution, Z-Moves, Terastallization and Dynamax for trainers, follows the opponent level setting in wild areas and fishing, and sends panel actions with the next request. Some changes apply only to new records.
+
 ## Version 0.1.1
 
 Adds wild areas with game encounter tables, Max Raid battles, a fishing minigame, save slots, a wallet and prize money in chats of other bots, opponent level and difficulty settings, and Champions stat points. Battle settings are now per chat; some changes apply only to new records.

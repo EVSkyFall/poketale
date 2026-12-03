@@ -38,7 +38,7 @@ const AI_NOTES_MAX = 20;
 export { isWild };
 
 export const enemyOptions = spec => ({ trainer: !isWild(spec), difficulty: spec.difficulty ?? 'normal', boss: !!spec.boss, ...(spec.raid ? { bossPokemon: true } : {}),
-  ...gimmickRules(spec.foeGimmick, Array.isArray(spec.gimmicksOpen) ? null : ruleGen(spec)) });
+  ...gimmickRules(spec.writtenGimmick012 ? 'none' : spec.foeGimmick, Array.isArray(spec.gimmicksOpen) ? null : ruleGen(spec)) });
 
 export function battleMusicOptions(sim, spec, viewOptions = {}) {
   // biome: wild battles use that area's track (view/bgm.js)

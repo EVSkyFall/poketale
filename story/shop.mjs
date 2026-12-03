@@ -5,7 +5,8 @@ import { sceneAt, latestScene } from './scene.mjs';
 import { badgeCount } from './badges.mjs';
 import { isBall, BAG_ITEMS } from '../engine/bag.mjs';
 import { OUTSIDE_ITEMS, isZCrystalId, Z_CRYSTALS, isTm } from './items.mjs';
-import { norm, escapeRe } from './norm.mjs';
+import { norm } from './norm.mjs';
+import { WORDY, SHORT_END, wholeName } from './whole-words.mjs';
 import { isCustomItem } from './custom-items.mjs';
 import { regionGimmick, gimmicksFor, gimmickGoodsByGen, DEFAULT_FOE_GIMMICKS } from './gimmicks.mjs';
 import { machinesOf } from './item-info.mjs';
@@ -127,7 +128,6 @@ const KO_KINDS = [
   { kind: 'village', names: ['마을', '타운', '빌리지', '촌'], long: ['마을', '타운', '빌리지', 'town', 'village'], short: ['촌'] },
   { kind: 'island', names: ['아일랜드', '섬'], long: ['아일랜드', 'island'], short: ['섬'] },
 ];
-const KO_PARTICLES = ['에서는', '에서', '에선', '에는', '으로', '까지', '부터', '의', '에', '로', '는', '은', '이', '가', '을', '를', '와', '과', '도', '쪽'];
 
 const EN_SUFFIXES = ['city', 'town', 'village'];
 
@@ -140,8 +140,7 @@ const EN_PLACE_WORDS = new Set(['forest', 'woods', 'wood', 'cave', 'caves', 'cav
 // the towns' own names: the ones a place word after names another place
 const TOWN_NAMES = new Set(SHOP.towns.flatMap(t => t.names));
 const BARE_STEM = 4, FUZZY_KO = 3, EN_CORE = 4, FUZZY_EN = 7;
-const HANGUL = /\p{Script=Hangul}/u, WORDY = /[\p{L}\p{N}]/u, DIGITS = /^\p{N}+$/u;
-const SHORT_END = new RegExp(`^(?:${KO_PARTICLES.join('|')})?(?![\\p{L}\\p{N}])`, 'u');
+const HANGUL = /\p{Script=Hangul}/u, DIGITS = /^\p{N}+$/u;
 const latin = s => s.normalize('NFD').replace(/\p{M}/gu, '');
 
 function nameForm(name) {
@@ -153,7 +152,7 @@ function nameForm(name) {
     }
     if (!flat) return null;
 
-    const numbered = /\p{N}/u.test(flat) ? new RegExp(`(?<![\\p{L}\\p{N}])${[...flat].map(escapeRe).join('[^\\p{L}\\p{N}]*')}(?!\\p{N})`, 'u') : null;
+    const numbered = /\p{N}/u.test(flat) ? wholeName(flat, { after: '(?!\\p{N})' }) : null;
     return { kind: 'plain', flat, numbered };
   }
   const words = latin(String(name ?? '').normalize('NFKC').toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? [];

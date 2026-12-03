@@ -78,8 +78,8 @@ export function pastIn(entries, texts) {
   return entries.filter(e => e.key.split(',').map(k => k.trim().toLowerCase()).some(k => k && all.includes(k))).map(e => e.content);
 }
 
-function forgeMessages({ scene, party, past = [], other = false }, kind, gen, taken, rows = false, strength = null) {
-  const system = [forgeIntro(strength, other), '## Battle Block', battleBlockPart(gen, rows, other), "## {{user}}'s Party", party,
+function forgeMessages({ scene, party, past = [], other = false }, kind, gen, taken, rows = false, strength = null, normally = false, written = false) {
+  const system = [forgeIntro(strength, other), '## Battle Block', battleBlockPart(gen, rows, other, normally, written), "## {{user}}'s Party", party,
     ...(past.length ? ['## Last Battles', past.join('\n')] : [])].join('\n\n');
   const avoid = taken.length ? `\n\n${forgeTaken(taken.join(', '), kind)}` : '';
   return [{ role: 'system', content: system }, { role: 'user', content: `## Recent Scene (oldest first)\n\n${sceneLines(scene)}\n\n${FORGE_ASK[kind]}${avoid}` }];
@@ -92,7 +92,7 @@ function forgeBasis(chat, at, { state, sim, naming = {}, abilities = true }) {
     ...(otherBotChat(chat) ? { other: true } : {}) };
 }
 
-export function forgeRequest({ chat, key, quiet, state, sim, naming, abilities = true, kind, gen = null, rows = false, strength = null }) {
+export function forgeRequest({ chat, key, quiet, state, sim, naming, abilities = true, kind, gen = null, rows = false, strength = null, normally = false, written = false }) {
   if (!quiet) return { why: 'replying' };
   const at = forgeAt(chat);
   const message = chat?.message?.[at];
@@ -100,7 +100,7 @@ export function forgeRequest({ chat, key, quiet, state, sim, naming, abilities =
   const basis = forgeBasis(chat, at, { state, sim, naming, abilities });
   if (!Object.hasOwn(FORGE_ASK, kind ?? '')) return { id: messageId(message, at), basis };
   const taken = AVOIDS_TAKEN.has(kind) ? takenIn(message, at, basis.reading) : [];
-  return { id: messageId(message, at), basis, messages: forgeMessages(basis, kind, gen, taken, rows, strength) };
+  return { id: messageId(message, at), basis, messages: forgeMessages(basis, kind, gen, taken, rows, strength, normally, written && basis.reading.writtenGimmick012) };
 }
 
 export function pickBlock(answer, reading) {

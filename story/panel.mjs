@@ -900,7 +900,7 @@ export function bagView(state, sim, lang, trade, gen = null) {
     const portrait = mon ? portraitOf(mon, sim) : null;
     const monName = species => displayName(sim.Dex, names, species, '');
     const twin = portrait && [...state.party ?? [], ...state.box ?? []].filter(m => !isEgg(m) && portraitOf(m, sim).spriteId === portrait.spriteId).length > 1;
-    const shown = !info?.owner || (mon && !twin) ? '' : info.effect === 'cheer' ? ownerName(state, id, monName) : characterName(info.owner, lang);
+    const shown = !info?.owner || (mon && !twin) ? '' : info.effect === 'cheer' ? ownerName(state, id, monName) : characterName(info.owner, lang, { tokens: !!info.namedTokens });
     const owner = shown && (mon || !namesOwner(name, [shown, ...ownerSpellings(state, sim.Dex, info, text => speciesName(text))])) ? shown : '';
     const mark = kind === 'custom' && TOOL_MARKS.includes(info?.effect) ? info.effect : null;
     return { id, count, name, kind, icon: kind === 'custom' ? { emoji: info?.emoji ?? '', ...(mark ? { tool: mark } : {}) } : itemIcon(as, sim),

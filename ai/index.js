@@ -1,5 +1,5 @@
 // from pokerogue src/phases/enemy-command-phase.ts, src/field/pokemon.ts (getNextMove, getNextTargets), src/field/trainer.ts @ 7d7da4a8 (AGPL-3.0-only)
-// Modified for PokeTale on 2026-12-01. See view/LICENSE-NOTE.md.
+// Modified for PokeTale on 2026-12-02. See view/LICENSE-NOTE.md.
 
 import { genHas } from '../engine/generation.mjs';
 import { snapshot, restore, rolloutMove, tryChoice, applyGimmick, atSlot, activeMaxMove } from './engine-copy.js';
@@ -85,7 +85,7 @@ export function createEnemyAI(sim, options = {}) {
     try {
       ctx = openDecision(sim, battle, sideId, request, liveSide, seatOpts, problems);
 
-      decision = decide(ctx, start, plan, given, { gimmick: !!(twin && earlier?.gimmickUsed), z: !!(twin && earlier?.zUsed) });
+      decision = decide(ctx, start, plan, given, { gimmick: !!(twin && earlier?.gimmickUsed), z: !!(twin && earlier?.zUsed), kinds: twin ? earlier?.kinds : null });
     } catch (error) {
 
       decision = { info: { kind: 'error', stage: error?.stage ?? 'decide', error: String(error?.stack || error), choice: 'default' }, parts: null };
@@ -98,7 +98,7 @@ export function createEnemyAI(sim, options = {}) {
     info.tier = seatOpts.tier;
     if (!forced) {
       turns[half] = { turn: battle.turn, sides: [...(earlier?.sides ?? []), sideId], state: parts ? parts.reduce(partState, start) : start,
-        gimmickUsed: !!(earlier?.gimmickUsed || decision.gimmickUsed), zUsed: !!(earlier?.zUsed || decision.zUsed) };
+        kinds: decision.kinds, gimmickUsed: !!(earlier?.gimmickUsed || decision.gimmickUsed), zUsed: !!(earlier?.zUsed || decision.zUsed) };
     }
 
     const decided = info.choice;
@@ -161,7 +161,7 @@ function openDecision(sim, battle, sideId, request, liveSide, opts, problems) {
 
 function decide(ctx, start, plan, given, used) {
   const { request } = ctx;
-  const turn = { parts: [], taken: new Set(), gimmickUsed: used.gimmick, zUsed: used.z };
+  const turn = { parts: [], taken: new Set(), gimmickUsed: used.gimmick, zUsed: used.z, kinds: new Set(used.kinds) };
   for (const part of given) if (/^switch /.test(part ?? '')) turn.taken.add(Number(part.slice(7))); // a later position's given switch too
   let state = start;
   const slots = [];
@@ -174,7 +174,8 @@ function decide(ctx, start, plan, given, used) {
     if (info.choice === 'default') break; // the engine's default from here on (enemyAI: fallbackChoice)
     turn.parts.push(info.choice);
     if (/^switch /.test(info.choice)) turn.taken.add(Number(info.choice.slice(7)));
-    if (/ (mega|terastallize|ultra|dynamax)$/.test(info.choice)) turn.gimmickUsed = true;
+    const kind = / (mega|terastallize|ultra|dynamax)$/.exec(info.choice)?.[1];
+    if (kind) { turn.gimmickUsed = true; turn.kinds.add(kind); }
     if (/ zmove$/.test(info.choice)) turn.zUsed = true;
     state = partState(state, info.choice);
   }
@@ -183,7 +184,7 @@ function decide(ctx, start, plan, given, used) {
   if (extras.length) choice = [choice, ...extras.map(extra => extra.choice)].join(', ');
   const info = count === 1 ? (extras.length ? { ...slots[0], choice, extras } : slots[0]) : { kind: 'double', choice, slots, ...(extras.length ? { extras } : {}) };
   // parts: what changes the AI state once accepted (none for a forced switch)
-  return { info, parts: request.forceSwitch ? null : turn.parts, gimmickUsed: turn.gimmickUsed, zUsed: turn.zUsed };
+  return { info, parts: request.forceSwitch ? null : turn.parts, kinds: [...turn.kinds], gimmickUsed: turn.gimmickUsed, zUsed: turn.zUsed };
 }
 
 function raidExtras(ctx, turn) {
@@ -323,8 +324,10 @@ function seatOf(ctx, i, turn) {
   const seats = ctx.seats ??= [];
   if (!seats[i]) {
     const active = ctx.request.active[i], user = ctx.side.active[i];
-    const seat = { i, active, user, gimmick: turn.gimmickUsed ? '' : chooseGimmick(active, ctx.liveSide.active[i], ctx.liveSide, ctx.opts) };
-    if (!seat.gimmick && !turn.gimmickUsed && mayDynamax(ctx.opts, active, ctx.liveSide.active[i])) {
+    const pokemon = ctx.liveSide.active[i], marked = pokemon?.m.trainerGimmicks;
+    const blocked = kind => marked ? turn.kinds.has(kind) : turn.gimmickUsed;
+    const seat = { i, active, user, gimmick: chooseGimmick(active, pokemon, ctx.liveSide, ctx.opts, blocked) };
+    if (!seat.gimmick && !blocked('dynamax') && mayDynamax(ctx.opts, active, pokemon)) {
       if (ctx.opts.tier === 'hidden' && ctx.probe.activePerHalf === 1) seat.dynamaxBranch = true;
       else {
         const held = ctx.opts.policy.dynamax.hold.includes(ctx.opts.tier) || ctx.opts.tier === 'hidden' ? dynamaxHold(ctx, seat) : null;
@@ -336,13 +339,14 @@ function seatOf(ctx, i, turn) {
 
     if (ctx.raid && seat.max) { seat.raid = true; seat.max = raidMaxRoll(ctx, seat); }
 
-    if (!seat.gimmick && !turn.zUsed && active?.canZMove && ctx.opts.z && ctx.opts.trainer && !twinSeat(ctx.liveSide)?.zMoveUsed) seat.zMoves = active.canZMove;
+    const z = marked ? marked.includes('z') : ctx.opts.z || pokemon?.m.heldGimmick === 'z';
+    if (!seat.gimmick && !turn.zUsed && active?.canZMove && z && ctx.opts.trainer && !twinSeat(ctx.liveSide)?.zMoveUsed) seat.zMoves = active.canZMove;
     seats[i] = seat;
   }
   return seats[i];
 }
 
-const mayDynamax = (opts, active, livePokemon) => !!(opts.dynamax && opts.trainer && active?.canDynamax && livePokemon?.m.dynamaxAce);
+const mayDynamax = (opts, active, livePokemon) => !!((livePokemon?.m.trainerGimmicks?.includes('dynamax') ?? opts.dynamax) && opts.trainer && active?.canDynamax && livePokemon?.m.dynamaxAce);
 
 function dynamaxHold(ctx, seat) {
   const { user } = seat;
@@ -662,19 +666,24 @@ function chooseByLookahead(ctx, seat) {
   const canSwitch = !user.getLockedMove() && !user.trapped && !request.active?.[0]?.trapped;
   const mine = [...new Set([...moves, ...(canSwitch ? switchChoices(ctx.probe, side) : [])])];
   if (mine.length === 1) return { kind: 'move', ...best };
+  const allowMax = ctx.opts.trainer && (ctx.opts.dynamax || ctx.liveSide.pokemon.some(p => p.m.trainerGimmicks?.includes('dynamax')));
   const looked = lookahead({ sim: ctx.sim, json: ctx.json, seed: ctx.seed, probe: ctx.probe, sideId: side.id, mine,
     forcedSwitches: ctx.opts.policy.forcedSwitches, problems: ctx.problems, ...(seat.zMoves ? { z: true } : {}),
-    ...(ctx.opts.dynamax && ctx.opts.trainer ? { dynamax: true } : {}) });
+    ...(allowMax ? { dynamax: true } : {}) });
   if (!looked) return { kind: 'move', ...best };
   return { kind: looked.choice.startsWith('switch') ? 'switch' : 'move', ...best, choice: looked.choice, lookahead: looked };
 }
 
-function chooseGimmick(active, livePokemon, liveSide, opts) {
+function chooseGimmick(active, livePokemon, liveSide, opts, blocked) {
   if (!active) return '';
   const twin = twinSeat(liveSide);
-  if (active.canMegaEvo && opts.mega && !twin?.pokemon.some(p => p.species.isMega)) return 'mega';
-  if (active.canUltraBurst && opts.z && opts.trainer && !twin?.pokemon.some(p => p.species.name === 'Necrozma-Ultra')) return 'ultra';
-  if (!active.canTerastallize || !opts.trainer || opts.tera === 'never' || twin?.pokemon.some(p => p.terastallized)) return '';
+  const held = livePokemon?.m.heldGimmick;
+  const marked = livePokemon?.m.trainerGimmicks;
+  if (!blocked('mega') && active.canMegaEvo && (marked?.includes('mega') ?? (opts.mega || held === 'mega')) && !twin?.pokemon.some(p => p.species.isMega)) return 'mega';
+  if (!blocked('ultra') && active.canUltraBurst && (marked?.includes('ultra') ?? (opts.z || held === 'z')) && opts.trainer && !twin?.pokemon.some(p => p.species.name === 'Necrozma-Ultra')) return 'ultra';
+  if (blocked('terastallize') || !active.canTerastallize || !opts.trainer || twin?.pokemon.some(p => p.terastallized)) return '';
+  if (marked) return marked.includes('tera') ? 'terastallize' : '';
+  if (opts.tera === 'never') return '';
   if (opts.tera === 'first') return 'terastallize';
 
   const teamIndex = livePokemon?.m.teamSlot ?? (livePokemon ? liveSide.team.indexOf(livePokemon.set) : -1);

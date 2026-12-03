@@ -45,13 +45,20 @@ export function createStoryBattle(sim, given, options = {}) {
 
 	const points = (set, m) => (champions ? { ...set, evs: pointEvs(m.points) } : set);
 
-	const complete = (m, key) => points(lift(completeSet(sim.Dex, m.set, rng, { levelUp: levelUpAt(options.levelUp, key === 'p1' ? m.learnGen : movesUpTo), label: m.uid, tera: !m.noTera,
-		...(hasOneSpecial(gen) ? { oneSpecial: true } : {}), ...((key === 'p2' || key === 'p4' || key === 'waiting') && movesUpTo ? { movesUpTo } : {}) }), m), m);
+	const complete = (m, key) => {
+		const requiredMove = m.trainerGimmicks?.includes('mega') && sim.Dex.species.get(m.set.species).id === 'rayquaza' ? 'dragonascent' : null;
+		const set = completeSet(sim.Dex, m.set, rng, {
+			levelUp: levelUpAt(options.levelUp, key === 'p1' ? m.learnGen : movesUpTo), label: m.uid, tera: !m.noTera,
+			...(hasOneSpecial(gen) ? { oneSpecial: true } : {}), ...((key === 'p2' || key === 'p4' || key === 'waiting') && movesUpTo ? { movesUpTo } : {}),
+			requiredMove,
+		});
+		return points(lift(set, m), m);
+	};
 	for (const [key, seat] of Object.entries(shape.seats)) {
 		context.sets[key] = seat.team.map(m => complete(m, key));
 
 		const team = context.sets[key].map((set, i) => heldItemForm(sim.Dex, gmax(withDynamaxLevel(set, key === 'p1')),
-			{ own: key === 'p1', status: seat.team[i].status, gen: generationOf(ruleGen(given)), writtenForms: !!given.writtenForms, open: openFor(given, key), slot: seat.team[i].abilitySlot ?? null }));
+			{ own: key === 'p1', status: seat.team[i].status, gen: generationOf(ruleGen(given)), writtenForms: !!given.writtenForms, open: seat.team[i].trainerGimmicks ?? openFor(given, key), slot: seat.team[i].abilitySlot ?? null }));
 
 		const era = team.map(set => eraSet(gen, set));
 		if (era.some((set, i) => set !== team[i])) context.whole[key] = team;

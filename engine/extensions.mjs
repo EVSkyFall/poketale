@@ -10,7 +10,7 @@ import { installField } from './field.mjs';
 import { installFriendship } from './friendship.mjs';
 import { installCounts } from './counts.mjs';
 import { installUsedMoves } from './used-moves.mjs';
-import { allowRayquazaMega, blockRayquazaMega, blockZMoves, blockUltraBurst, blockMegaEvo, blockTerastallize, allowTerastallize, allowDynamax, blockDynamax, oldGenMoveForms, crownMoves, keepFormTypes, keepFormOnSwitch, startedGimmicks, sayQuietFailures } from './showdown-compat.mjs';
+import { guardTrainerGimmicks, allowRayquazaMega, blockRayquazaMega, blockZMoves, blockUltraBurst, blockMegaEvo, blockTerastallize, allowTerastallize, allowDynamax, blockDynamax, oldGenMoveForms, crownMoves, keepFormTypes, keepFormOnSwitch, startedGimmicks, sayQuietFailures } from './showdown-compat.mjs';
 import { installEraGimmicks, keepStoryGenders } from './era-gimmicks.mjs';
 import { runLaterMoves } from './later-moves.mjs';
 import { installRaid, raidResult } from './raid.mjs';
@@ -40,7 +40,8 @@ export const EXTENSIONS = [
 		else if (Array.isArray(battle.storyGimmicks)) allowTerastallize(battle);
 		if (Array.isArray(battle.storyGimmicks) && !battle.storyGimmicks.includes('dynamax')) blockDynamax(battle);
 
-		if (Array.isArray(battle.storyGimmicks) && ['z', 'dynamax'].some(g => battle.storyGimmicks.includes(g))) oldGenMoveForms(battle);
+		const held = spec ? [spec.p2, spec.foePartner, spec.partner].flatMap(side => side?.team ?? []) : battle.sides.flatMap(side => side?.pokemon.map(p => p.m) ?? []);
+		if (Array.isArray(battle.storyGimmicks) && (['z', 'dynamax'].some(g => battle.storyGimmicks.includes(g)) || held.some(m => m.heldGimmick === 'z'))) oldGenMoveForms(battle);
 	}, keys: ['storyRuleGen', 'storyGimmicks'], copy: 'reapply' },
 
 	{ name: 'rayquaza-mega', at: 'create', install: (sim, battle) => {
@@ -52,6 +53,10 @@ export const EXTENSIONS = [
 	{ name: 'dynamax', at: 'create', install: (sim, battle) => {
 		if ((battle.gen >= 8 || Array.isArray(battle.storyGimmicks)) && battleHas(battle, 'dynamax')) allowDynamax(battle);
 	}, keys: [], copy: 'reapply' },
+	{ name: 'trainer-gimmicks', at: 'create', install: (sim, battle, { spec }) => {
+		if (spec?.writtenGimmick012) battle.storyWrittenGimmicks = true;
+		if (battle.storyWrittenGimmicks) guardTrainerGimmicks(battle);
+	}, keys: ['storyWrittenGimmicks'], copy: 'reapply' },
 
 	{ name: 'raid', at: 'create', install: (sim, battle, { raid }) => installRaid(battle, raid), keys: ['storyRaid'], copy: 'reapply',
 		fields: ['raid'], result: raidResult },

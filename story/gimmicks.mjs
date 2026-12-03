@@ -73,19 +73,25 @@ function megaReady(dex, set, rule = null) {
   return rayquazaIn(rule) && !!rayquazaMega(dex, battleOnlyBase(dex, dex.species.get(set.species)), (set.moves ?? []).map(toID), dex.items.get(set.item ?? ''));
 }
 
+export function heldGimmick(dex, set, rule = null) {
+  const item = dex.items.get(set.item ?? '');
+  const gimmick = item.megaStone ? 'mega' : item.zMove ? 'z' : null;
+  return gimmick && engineHas(rule, gimmick) ? gimmick : null;
+}
+
 function seeded(seed, uid, n) {
   return seededIndex(`${seed ?? ''}|${uid}`, n);
 }
 
-export function megaGift(dex, team, { named = null, seed, upTo = null, rule = null } = {}) {
+export function megaGift(dex, team, { named = null, seed, upTo = null, rule = null, inclusive = false, teamLevel = null } = {}) {
   if (team.some(member => megaReady(dex, member.set, rule))) return null;
-  const top = Math.max(0, ...team.map(member => member.set.level));
+  const top = teamLevel ?? Math.max(0, ...team.map(member => member.set.level));
   const stonesFor = set => stonesOf(dex, set).filter(stone => !upTo || dex.items.get(stone.id).gen <= upTo);
   const open = team.filter(member => !member.set.item && stonesFor(member.set).length)
     .sort((a, b) => b.set.level - a.set.level || team.indexOf(a) - team.indexOf(b));
   const signature = SIGNATURE_MEGAS[named];
   const pick = (signature && top >= MEGA_LEVEL && open.find(member => toID(battleOnlyBase(dex, dex.species.get(member.set.species)).baseSpecies) === signature))
-    || (top > MEGA_LEVEL ? open[0] : null);
+    || ((inclusive ? top >= MEGA_LEVEL : top > MEGA_LEVEL) ? open[0] : null);
   if (!pick) return null;
   const stones = stonesFor(pick.set);
   return { uid: pick.uid, item: stones[seeded(seed, pick.uid, stones.length)].id };
@@ -198,7 +204,7 @@ export function dmaxGift(dex, team, { named = null } = {}) {
 }
 
 function namedOf(battle) {
-  const second = battle.foePartner ? { name: battle.foePartner.name, oldTitles: !!battle.oldTitles, oldJapanese: !!battle.oldJapanese } : null;
+  const second = battle.foePartner ? { name: battle.foePartner.name, oldTitles: !!battle.oldTitles, oldJapanese: !!battle.oldJapanese, oldNamed: !!battle.oldNamed } : null;
   return { second, p2Named: namedTrainer(battle), secondNamed: second ? namedTrainer(second) : null };
 }
 
@@ -217,11 +223,11 @@ const writtenGimmick = (dex, list, team, { levelUp, rule }) => topPick([
   list.includes('z') && team.find(member => zReady(dex, member.set, levelUp)),
 ].map((member, i) => member && { gimmick: ['mega', 'z'][i], level: member.set.level }));
 
-function bestGimmick(dex, list, team, { named, seed, levelUp, rule, upTo }) {
+function bestGimmick(dex, list, team, { named, seed, levelUp, rule, upTo, legacy = true }) {
   const levelOf = uid => team.find(member => member.uid === uid)?.set.level ?? 0;
-  const written = writtenGimmick(dex, list, team, { levelUp, rule });
+  const written = legacy && writtenGimmick(dex, list, team, { levelUp, rule });
   if (written) return written;
-  const mega = list.includes('mega') ? megaGift(dex, team, { named, seed, upTo, rule }) : null;
+  const mega = list.includes('mega') ? megaGift(dex, team, { named, seed, upTo, rule, inclusive: !legacy }) : null;
   const z = list.includes('z') ? zGift(dex, team, { seed, levelUp }) : null;
   return topPick([
     mega && { gimmick: 'mega', level: levelOf(mega.uid) },
@@ -283,4 +289,119 @@ export function foeGimmicks(dex, mode, { battle, region, seed, levelUp, p2, part
     ...(partner ? { partner: marked(partner, false) } : {}),
     ...(secondTeam ? { foePartner: secondTeam } : {}),
   };
+}
+
+/** Read a Mega species as its starting form with the means to Mega Evolve. */
+export function writtenMegaSet(dex, set) {
+  const species = dex.species.get(set.species);
+  if (!species.isMega) return set;
+  const base = battleOnlyBase(dex, species);
+  if (base.id === 'rayquaza') {
+    const moves = set.moves ?? [];
+    return { ...set, species: base.name, moves: moves.some(move => toID(move) === 'dragonascent') ? moves : [...moves.slice(0, 3), 'dragonascent'] };
+  }
+  const stone = dex.items.get(species.requiredItem ?? stonesOf(dex, set)[0]?.id ?? '');
+  return {
+    ...set, species: base.name, ...(stone.megaStone ? { item: stone.id } : {}),
+
+    ...(base.id === 'zygarde' && !set.ability ? { ability: 'powerconstruct' } : {}),
+  };
+}
+
+export function writtenGimmicks(dex, set, rule) {
+  const held = heldGimmick(dex, set, rule);
+  const rayquaza = engineHas(rule, 'mega') && toID(set.species) === 'rayquaza'
+    && set.moves?.some(move => toID(move) === 'dragonascent');
+  const ultra = held === 'z' && toID(set.item) === 'ultranecroziumz' && ULTRA_BURST.has(dex.species.get(set.species).name);
+  return [
+    ...(held ? [held] : []),
+    ...(rayquaza && held !== 'mega' ? ['mega'] : []),
+    ...(ultra ? ['ultra'] : []),
+    ...(set.teraType && engineHas(rule, 'tera') ? ['tera'] : []),
+    ...((set.dynamax || writtenGmax(dex, set)) && engineHas(rule, 'dynamax') ? ['dynamax'] : []),
+  ];
+}
+
+function rankedGifts(team, giftTo) {
+  const gifts = [];
+  let remaining = team;
+  while (remaining.length) {
+    const gift = giftTo(remaining);
+    if (!gift) break;
+    gifts.push(gift);
+    remaining = remaining.filter(member => member.uid !== gift.uid);
+  }
+  return gifts;
+}
+
+function planGifts(list, candidates) {
+
+  const priority = { mega: 8, z: 4, tera: 2, dynamax: 1 };
+  let best = [], bestPriority = 0;
+  const visit = (at, plan, used, preference) => {
+    if (plan.length + list.length - at < best.length) return;
+    if (at === list.length) {
+      if (plan.length > best.length || (plan.length === best.length && preference > bestPriority)) {
+        best = plan;
+        bestPriority = preference;
+      }
+      return;
+    }
+    const kind = list[at];
+    for (const gift of candidates[kind]) {
+      if (used.has(gift.uid)) continue;
+      const next = new Set(used).add(gift.uid);
+      visit(at + 1, [...plan, { ...gift, kind }], next, preference + priority[kind]);
+    }
+    visit(at + 1, plan, used, preference);
+  };
+  visit(0, [], new Set(), 0);
+  return best;
+}
+
+export function trainerGimmicks(dex, team, writtenSets, mode, { trainer, strong, region, rule, dynamax, seed, levelUp }) {
+  const permissions = writtenSets.map(set => writtenGimmicks(dex, set, rule));
+  let result = team;
+  const named = namedTrainer(trainer);
+  const signature = signatureZ(trainer);
+  if ((strong || named || signature) && !permissions.some(list => list.length)) {
+    const upTo = mode === 'gen' && Number.isInteger(rule) ? rule : null;
+    let list = gimmicksFor(mode, { rule, region, dynamax }).filter(g => g !== 'ultra');
+    if (mode === 'gen' && list.length > 1) {
+      const regional = REGION_GIMMICKS[region];
+      list = [list.includes(regional) ? regional : bestGimmick(dex, list, team, { named, seed, levelUp, rule, upTo, legacy: false })];
+    }
+    const teamLevel = Math.max(0, ...team.map(member => member.set.level));
+    const ready = member => megaReady(dex, member.set, rule);
+    const mega = candidates => {
+      const member = candidates.find(ready);
+      return member ? { uid: member.uid } : megaGift(dex, candidates, { named, seed, upTo, rule, inclusive: true, teamLevel });
+    };
+    const giftFor = {
+      mega,
+      z: candidates => zGift(dex, candidates, { seed, levelUp, signature: SIGNATURE_Z[signature] }),
+      dynamax: candidates => dmaxGift(dex, candidates, { named }),
+    };
+    const tera = [...team].reverse().filter(member => (!engineHas(rule, 'mega') || !ready(member)) && !dex.items.get(member.set.item ?? '').zMove)
+      .map(member => ({ uid: member.uid }));
+
+    // Prefer the ace for Tera when the same number of gimmicks can still be used.
+    const kinds = ['tera', 'mega', 'z', 'dynamax'].filter(kind => list.includes(kind));
+    const candidates = Object.fromEntries(kinds.map(kind => [kind, kind === 'tera' ? tera : rankedGifts(team, giftFor[kind])]));
+    const plan = planGifts(kinds, candidates);
+    result = team.map((member, i) => {
+      const gift = plan.find(candidate => candidate.uid === member.uid);
+      if (!gift) return member;
+      permissions[i].push(gift.kind);
+      if (!gift.item && !gift.gigantamax) return member;
+      return { ...member, set: { ...member.set,
+        ...(gift.item ? { item: gift.item } : {}), ...(gift.gigantamax ? { gigantamax: true } : {}),
+      } };
+    });
+  }
+  return result.map((member, i) => ({
+    ...member, trainerGimmicks: permissions[i],
+    ...(!permissions[i].includes('tera') ? { noTera: true } : {}),
+    ...(permissions[i].includes('dynamax') ? { dynamaxAce: true } : {}),
+  }));
 }

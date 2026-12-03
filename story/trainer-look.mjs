@@ -131,7 +131,7 @@ const secondPick = (battle, key, list, first) => {
   return [list[at], list[(at + 1) % list.length]].find(item => !first(item));
 };
 
-const nameIn = (battle, name) => ({ name, oldTitles: !!battle.oldTitles, oldJapanese: !!battle.oldJapanese });
+const nameIn = (battle, name) => ({ name, oldTitles: !!battle.oldTitles, oldJapanese: !!battle.oldJapanese, oldNamed: !!battle.oldNamed });
 
 const YOUNG = Object.freeze({ M: 'young_man', F: 'young_woman' });
 
