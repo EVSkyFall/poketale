@@ -36,7 +36,7 @@ import { SAVE_VAR, readSave, saveStatus, freshAttempt, retryAttempt, startSpec, 
 import { sendRange, buildOoc, insertOoc, markOoc, oocAhead, replyTo, sendWait, ownStarts, illusionsOf } from '../../story/send.mjs';
 import { withGuide } from '../../story/guide.mjs';
 import { setLore, loreInLine, varTexts, writeVars, trainerLore, writeTrainerLore, loreRuleOf } from '../../story/lore.mjs';
-import { chatGimmicks } from '../../story/gimmicks.mjs';
+import { chatGimmicks, heldGimmicksOf } from '../../story/gimmicks.mjs';
 import { fixPrompt, mayHold, holds, varsIn, sameVars } from '../../story/prompt-fix.mjs'; // the prompt right before it is sent (fixRequest)
 import { applyCompat, compatLang, bagMoney, dropTaken, battleScene, compatTravelVars, COMPAT_STRENGTH, otherBotChat, useBotJudgement, botJudged, ownMoneyShown } from '../../story/compat.mjs';
 import { sceneIn, latestScene, sceneRegionBefore } from '../../story/scene.mjs';
@@ -1542,7 +1542,7 @@ async function prepareBattle(press, mode, retryOf, owner, leave = false) {
     const then = foldCtxAt(pass.chat, ctx)(at), mine = rowsApart(rule.value, then) ? own.myGimmicks : null;
     spec = start ? restartSpec(start, freshSeed()) : toEngineSpec(state, fought, { ...chatNowCtx(pass.chat, ctx), ...ruleValues(then), playerName, lang: currentLang(pass.chat) },
       { seed: freshSeed(), formatid: rule.format, expShare: own.expShare, eraGimmicks: own.eraGimmicks, expRate: own.expRate, effectItems: own.effectItems, foeGimmicks: own.foeGimmicks,
-        myGimmicks: mine, picture: pictureOptions(key, pass.chat), player: playerOptions(persona.look),
+        myGimmicks: mine, myHeldGimmicks: own.myHeldGimmicks === true, picture: pictureOptions(key, pass.chat), player: playerOptions(persona.look),
         status: sceneIn(pass.chat, at, blockScene('battle', opened.body, reading)),
         safariZone: safariZoneAt(pass.chat, at, blockScene('battle', opened.body, reading)), // the same scene: a wild battle there lists Safari Balls only in the Bag
         earlierRegion: reading.battleRegion ? sceneRegionBefore(pass.chat, at) : null, blockFirst: otherBotChat(pass.chat) });
@@ -1962,10 +1962,13 @@ function badgesFor(chat) {
   return { region, game: region ? regionGameNow(chat, region) : null, ...(ours ? {} : { league: true }) };
 }
 
-function keyItemsFor(chat) {
+// state: the party's held Mega Stones and Z-Crystals count too while the chat's myHeldGimmicks row is on (their key items are asked for)
+function keyItemsFor(chat, state = null) {
   if (!chat || battlesOff(chat)) return null;
-  const now = varsNowCtx(chat), here = chatGimmicks({ ...now, status: latestScene(chat) });
-  if (!here) return null;
+  const now = varsNowCtx(chat), rows = chatGimmicks({ ...now, status: latestScene(chat) });
+  if (!rows) return null;
+  const held = state && chatValuesOf(chat).myHeldGimmicks === true ? heldGimmicksOf(sim.Dex, hatchedParty(state).map(mon => mon.set), rowRuleOf(now)) : [];
+  const here = [...new Set([...rows, ...held])];
   const gimmicks = !here.includes('dynamax') && chatGimmicks(now, 'galar')?.includes('dynamax') ? [...here, 'dynamax'] : here;
   return { gimmicks, champions: rowRuleOf(now) === 'champions' };
 }
@@ -1987,7 +1990,7 @@ const raidGuideFor = (chat, den) => !den && !battlesOff(chat) && raidsOpenIn(cha
 const varsOf = (state, where) => {
   const battle = battleForVars(where), den = denFor(state, where);
   return varTexts(state, { sim, battle, ...naming(currentLang(where.chat)), effectItems: bagTools(battle, where.chat), badges: badgesFor(where.chat),
-    keyItems: keyItemsFor(where.chat), den, raids: raidGuideFor(where.chat, den), abilities: abilitiesNow(where.chat), money: bagMoneyFor(state, where.chat) });
+    keyItems: keyItemsFor(where.chat, state), den, raids: raidGuideFor(where.chat, den), abilities: abilitiesNow(where.chat), money: bagMoneyFor(state, where.chat) });
 };
 
 const rematchEntries = (state, where) => (battlesOff(where.chat) ? [] : trainerLore(state, naming(currentLang(where.chat))));

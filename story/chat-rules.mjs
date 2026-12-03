@@ -30,6 +30,7 @@ const CHAT_ROWS = Object.freeze({
   difficulty: oneOf(DIFFICULTY_IDS),
   level: oneOf(LEVEL_IDS),
   myGimmicks: oneOf(GIMMICK_MODE_IDS),
+  myHeldGimmicks: oneOf([false, true]),
   foeGimmicks: oneOf(GIMMICK_MODE_IDS),
   eraGimmicks: oneOf(ERA_GIMMICK_MODES),
   expShare: oneOf(EXP_SHARE_IDS),
@@ -46,13 +47,14 @@ export const CHAT_ROW_KEYS = Object.freeze(Object.keys(CHAT_ROWS));
 
 export const isChatRow = (key, value) => Object.hasOwn(CHAT_ROWS, key) && CHAT_ROWS[key](value);
 
-const LATER_ROWS = new Set(['level']);
+// Rows a chat's stored rules may not have yet (rows added later); a missing one reads as its default
+const LATER_ROWS = new Set(['level', 'myHeldGimmicks']);
 
-export const PRESET_ROWS = Object.freeze(['battleRule', 'myGimmicks', 'foeGimmicks', 'eraGimmicks', 'expShare', 'learnMoves', 'gameShop', 'tradeEvolution']);
+export const PRESET_ROWS = Object.freeze(['battleRule', 'myGimmicks', 'myHeldGimmicks', 'foeGimmicks', 'eraGimmicks', 'expShare', 'learnMoves', 'gameShop', 'tradeEvolution']);
 
 export const PRESETS = Object.freeze({
-  casual: Object.freeze({ battleRule: 9, myGimmicks: 'all', foeGimmicks: 'region', eraGimmicks: 'enable', expShare: 'always', learnMoves: 'base', gameShop: false, tradeEvolution: 'level' }),
-  classic: Object.freeze({ battleRule: 'auto', myGimmicks: 'gen', foeGimmicks: 'gen', eraGimmicks: 'disable', expShare: 'gen', learnMoves: 'origin', gameShop: true, tradeEvolution: 'cord' }),
+  casual: Object.freeze({ battleRule: 9, myGimmicks: 'all', myHeldGimmicks: true, foeGimmicks: 'region', eraGimmicks: 'enable', expShare: 'always', learnMoves: 'base', gameShop: false, tradeEvolution: 'level' }),
+  classic: Object.freeze({ battleRule: 'auto', myGimmicks: 'gen', myHeldGimmicks: true, foeGimmicks: 'gen', eraGimmicks: 'disable', expShare: 'gen', learnMoves: 'origin', gameShop: true, tradeEvolution: 'cord' }),
 });
 export const PRESET_IDS = Object.freeze([...Object.keys(PRESETS), 'custom']);
 

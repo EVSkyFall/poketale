@@ -140,7 +140,7 @@ const ENGINE_LACKS = Object.freeze({ champions: Object.freeze(['tera']) });
 
 export const battleGimmicks = spec => {
   const rows = spec?.myGimmicks;
-  if (Array.isArray(rows)) return GIMMICK_ORDER.filter(g => rows.includes(g));
+  if (Array.isArray(rows)) return GIMMICK_ORDER.filter(g => rows.includes(g) || (spec.myHeldGimmicks?.includes(g) ?? false));
   const rule = ruleGen(spec);
   return GIMMICK_ORDER.filter(g => genHas(rule, g) && !ENGINE_LACKS[rule]?.includes(g));
 };

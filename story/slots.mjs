@@ -1,7 +1,7 @@
 import { isRecord } from './stored.mjs';
 import { failed } from './failure.mjs';
 import { chatRulesNow, writeChatRules, BATTLE_RULES } from './battle-rule.mjs';
-import { isChatRow, CHAT_ROW_KEYS } from './chat-rules.mjs';
+import { isChatRow, CHAT_ROW_KEYS, CHAT_RULES_DEFAULT } from './chat-rules.mjs';
 import { setGameWorld, gameWorldOf, GAME_WORLDS } from './game-world.mjs';
 import { battlesOff, setBattlesOff } from './battles-off.mjs';
 import { readImports, inForce, DEBUG_KIND } from './import.mjs';
@@ -9,6 +9,10 @@ import { clone } from './state.mjs';
 import { spriteIdOf } from '../engine/mon.mjs';
 
 const SLOT_COUNT = 3;
+
+// Rows added after save slots: a slot leaves one out at its default (the plugin before it refuses a slot with a row it does not know)
+// and gets the default when it is applied
+const ROWS_LEFT_AT_DEFAULT = Object.freeze(['myHeldGimmicks']);
 
 export const SLOT_KIND = 'poketale-save';
 export const SLOT_VERSION = 1;
@@ -38,7 +42,8 @@ function stateProblem(state, sim) {
 function settingsProblem(settings) {
   if (settings === null) return null;
   if (!isRecord(settings) || !BATTLE_RULES.includes(settings.battleRule) || !isRecord(settings.rows)) return 'shape';
-  if (!Object.entries(settings.rows).every(([key, value]) => isChatRow(key, value))) return 'shape';
+  // A row this version does not know (a later version's) is left out when the slot is applied (chat-rules.mjs recordChatRules)
+  if (!Object.entries(settings.rows).every(([key, value]) => !CHAT_ROW_KEYS.includes(key) || isChatRow(key, value))) return 'shape';
   if (settings.gameWorld !== undefined && settings.gameWorld !== null && !GAME_WORLDS.includes(settings.gameWorld)) return 'shape';
   if (settings.battlesOff !== undefined && typeof settings.battlesOff !== 'boolean') return 'shape';
   return null;
@@ -68,7 +73,8 @@ export function readSlotText(text, sim = null) {
 export function chatSettingsOf(chat, settings, { gameWorld = false } = {}) {
   const now = chatRulesNow(chat, settings);
   if (!now.values) return null;
-  return { battleRule: now.battleRule, rows: Object.fromEntries(CHAT_ROW_KEYS.map(key => [key, now.values[key]])),
+  const rows = CHAT_ROW_KEYS.filter(key => !(ROWS_LEFT_AT_DEFAULT.includes(key) && now.values[key] === CHAT_RULES_DEFAULT[key]));
+  return { battleRule: now.battleRule, rows: Object.fromEntries(rows.map(key => [key, now.values[key]])),
     ...(gameWorld ? { gameWorld: gameWorldOf(chat) } : {}), battlesOff: battlesOff(chat) };
 }
 
@@ -114,7 +120,8 @@ export function hasRecords(chat, state) {
 }
 
 export function applySlotSettings(chat, kept, settings, { now = Date.now(), gameWorld = false } = {}) {
-  const done = Object.values(writeChatRules(chat, { battleRule: kept.battleRule, rows: kept.rows }, settings, { now }));
+  const rows = { ...Object.fromEntries(ROWS_LEFT_AT_DEFAULT.map(key => [key, CHAT_RULES_DEFAULT[key]])), ...kept.rows };
+  const done = Object.values(writeChatRules(chat, { battleRule: kept.battleRule, rows }, settings, { now }));
   if (gameWorld && GAME_WORLDS.includes(kept.gameWorld)) done.push(setGameWorld(chat, kept.gameWorld, { now }));
   if (typeof kept.battlesOff === 'boolean') done.push(setBattlesOff(chat, kept.battlesOff, { now }));
   return done.some(Boolean);

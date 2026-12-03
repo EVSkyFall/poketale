@@ -309,7 +309,7 @@ export async function runBattle({ sim, spec, options = {}, view, names, lang = D
 
     const battleOptions = spec.dynamaxShown === true ? { ...options, dynamaxShown: true } : options;
 
-    const gimmicks = specGimmicks(spec, { champions: formatRules(sim, battle.format).champions, gen: battleRuleGen(battle) }); // the generation rule's table too (0.1.0 G2)
+    const gimmicks = specGimmicks(spec, { champions: formatRules(sim, battle.format).champions, gen: battleRuleGen(battle), battle }); // the generation rule's table too (0.1.0 G2)
     const seen = new Set(warnings);
     const warn = kind => {
       if (seen.has(kind)) return;

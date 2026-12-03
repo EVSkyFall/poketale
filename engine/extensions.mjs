@@ -40,7 +40,7 @@ export const EXTENSIONS = [
 		else if (Array.isArray(battle.storyGimmicks)) allowTerastallize(battle);
 		if (Array.isArray(battle.storyGimmicks) && !battle.storyGimmicks.includes('dynamax')) blockDynamax(battle);
 
-		const held = spec ? [spec.p2, spec.foePartner, spec.partner].flatMap(side => side?.team ?? []) : battle.sides.flatMap(side => side?.pokemon.map(p => p.m) ?? []);
+		const held = spec ? [spec.p1, spec.p2, spec.foePartner, spec.partner].flatMap(side => side?.team ?? []) : battle.sides.flatMap(side => side?.pokemon.map(p => p.m) ?? []);
 		if (Array.isArray(battle.storyGimmicks) && (['z', 'dynamax'].some(g => battle.storyGimmicks.includes(g)) || held.some(m => m.heldGimmick === 'z'))) oldGenMoveForms(battle);
 	}, keys: ['storyRuleGen', 'storyGimmicks'], copy: 'reapply' },
 

@@ -279,7 +279,7 @@ export async function planTurns(sim, snapshot, turns, { options = {}, enemyAI, n
     };
     await readOn();
     const logFrom = battle.log.length;
-    const ctx = { battle, bag, run, names, lang, wild, gimmicks: specGimmicks(snapshot.spec, { champions: formatRules(sim, battle.format).champions, gen: battleRuleGen(battle) }) };
+    const ctx = { battle, bag, run, names, lang, wild, gimmicks: specGimmicks(snapshot.spec, { champions: formatRules(sim, battle.format).champions, gen: battleRuleGen(battle), battle }) };
     const double = battle.activePerHalf > 1;
     const entries = [], results = [];
 

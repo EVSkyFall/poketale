@@ -186,6 +186,7 @@ export const SETTING_TABS = perLang((t, lang) => {
       row('level', LEVELS(lang), { ...ownRow, help: '', choicesOf: values => values.levels ?? LEVEL_IDS, get: levelShown, helpOf: values => t(`settings.help.level.${levelShown(values)}`) }),
       row('details', null, { ...ownRow, control: 'fold' }),
       row('myGimmicks', GIMMICK_CHOICES(lang), { ...detail, helpOf: gimmickHelp('myGimmicks') }),
+      row('myHeldGimmicks', onOff, { ...detail, helpOf: values => t(`settings.help.myHeldGimmicks.${values.myHeldGimmicks ? 'on' : 'off'}`) }),
       row('foeGimmicks', GIMMICK_CHOICES(lang), { ...detail, helpOf: gimmickHelp('foeGimmicks') }),
 
       row('eraGimmicks', onOff, { ...detail, get: values => values.eraGimmicks === 'disable', set: on => ({ eraGimmicks: on ? 'disable' : 'enable' }),

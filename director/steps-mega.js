@@ -11,20 +11,24 @@ export const prepareMove = (view, dex, move) => (move && movePlays(move) && view
 /** Lines this module handles (steps.js dispatch table) */
 export const MEGA_KINDS = ['-terastallize', '-mega', '-primal', '-burst', '-zpower', '-zbroken'];
 
-export const specGimmicks = (spec, { champions = false, gen = null } = {}) => {
+export const specGimmicks = (spec, { champions = false, gen = null, battle = null } = {}) => {
   const rows = Array.isArray(spec?.myGimmicks);
-  const mine = gimmick => (rows ? spec.myGimmicks.includes(gimmick) : genHas(gen, gimmick));
+  // myHeldGimmicks: the gimmicks the player's held Mega Stones and Z-Crystals open beside the row's (story/state.mjs toEngineSpec)
+  const mine = gimmick => (rows ? spec.myGimmicks.includes(gimmick) || (spec.myHeldGimmicks?.includes(gimmick) ?? false) : genHas(gen, gimmick));
+  // Mega Evolution only from a held stone: for the Pokémon marked with it alone, even where a foe's opens it for every Pokémon in the engine
+  const heldMega = rows && !spec.myGimmicks.includes('mega') && (spec.myHeldGimmicks?.includes('mega') ?? false);
   return {
     teraOrb: mine('tera') && spec?.teraOrb !== false,
     zRing: mine('z') && spec?.zRing !== false,
     keyStone: mine('mega') && ((rows ? spec.megaFree === true : champions) || spec?.keyStone !== false),
     dynamax: mine('dynamax') && spec?.dynamaxBand !== false && spec?.dynamaxHere !== false,
+    ...(heldMega ? { megaFor: slot => battle?.sides[0]?.active?.[slot]?.m?.heldGimmick === 'mega' } : {}),
   };
 };
 
-export function gimmickOptions(request, { teraOrb = true, zRing = true, keyStone = true } = {}, slot = 0) {
+export function gimmickOptions(request, { teraOrb = true, zRing = true, keyStone = true, megaFor = null } = {}, slot = 0) {
   const active = request?.active?.[slot];
-  if (active?.canMegaEvo && keyStone) return { mega: true };
+  if (active?.canMegaEvo && keyStone && (!megaFor || megaFor(slot))) return { mega: true };
   if (active?.canUltraBurst && zRing) return { ultra: true };
   if (active?.canTerastallize && teraOrb) return { tera: String(active.canTerastallize) };
   return {};

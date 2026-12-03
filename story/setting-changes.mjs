@@ -56,7 +56,9 @@ export const RULES = Object.freeze({ startFull: FROM_NOW, officialKo: FROM_NOW, 
 
   namedTokens011: FROM_NOW,
 
-  heldGimmick011: FROM_NOW, writtenGimmick012: FROM_NOW });
+  heldGimmick011: FROM_NOW, writtenGimmick012: FROM_NOW,
+
+  myHeldGimmick013: FROM_NOW });
 const RULE_NAMES = Object.freeze(Object.keys(RULES));
 
 export const ruleValues = ctx => Object.fromEntries(RULE_NAMES.map(name => [name, ctx?.[name] ?? RULES[name].now]));

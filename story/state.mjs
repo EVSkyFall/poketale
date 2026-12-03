@@ -14,7 +14,7 @@ import { isCustomItem, itemId, customInfo, addCustomItem, tidyCustomItems, story
 import { TOOL_EFFECTS, ownerMonOf, ownerTokens } from './tools.mjs';
 import { PARTY_MAX, MAX_LEVEL, MAX_MOVES, MAX_IV, EV_STAT_MAX, EV_TOTAL_MAX, OT_NAME_MAX, BOX_NAME_MAX, PLAYER_NAME } from './rules.mjs';
 import { bossBgm, personalName } from './named.mjs';
-import { foeGimmicks as foeGimmicksOf, dynamaxHere, gimmicksFor, heldGimmick, trainerGimmicks, writtenMegaSet } from './gimmicks.mjs';
+import { foeGimmicks as foeGimmicksOf, dynamaxHere, gimmicksFor, heldGimmick, heldGimmicksOf, usableHeldGimmick, trainerGimmicks, writtenMegaSet } from './gimmicks.mjs';
 import { outcomeOf } from './outcome.mjs';
 import { opponentPicture, foePartnerPicture } from './trainer-look.mjs';
 import { readStored, isRecord } from './stored.mjs';
@@ -1954,11 +1954,16 @@ export function nextStageSpec(spec, result, state, ctx, { seed }) {
   const { foePartner, double, partner, ...same } = spec;
 
   const learned = new Map(spec.p1.team.map(member => [member.uid, member.learnGen]));
-  const team = playerTeam(now, ctx, formatRules(ctx.sim, spec.formatid || stateFormat(now)).champions).map(({ learnGen: own, ...member }) => {
+  const champions = formatRules(ctx.sim, spec.formatid || stateFormat(now)).champions;
+  const rebuilt = playerTeam(now, ctx, champions).map(({ learnGen: own, ...member }) => {
     const gen = learned.has(member.uid) ? learned.get(member.uid) : own;
     return Number.isInteger(gen) ? { ...member, learnGen: gen } : member;
   });
+  // Again from the team the first battle left (a Pokémon that evolved in it may now fit its stone)
+  const held = Array.isArray(spec.myHeldGimmicks) ? heldOf(ctx.sim.Dex, rebuilt, now, champions ? 'champions' : spec.formGen ?? DEFAULT_GEN, champions) : null;
+  const team = held ? held.team : rebuilt;
   return { ...same, seed: [...seed], p1: { ...spec.p1, team }, p2: waiting,
+    ...(held ? { myHeldGimmicks: held.list, ...(champions && held.list.includes('mega') ? { megaFree: true } : {}) } : {}),
     ...(spec.bag ? { bag: { ...otherBag(spec.bag), ...battleBag(now, toolsIn(spec), { held: heldIn(spec) }), caughtSpecies: [...now.dex.caught] } } : {}), teraOrb: hasTeraOrb(now),
     ...(Object.hasOwn(spec, 'keyStone') ? { keyStone: hasKeyStone(now) } : {}), // the Key Stone field as the first battle had it (keyStoneMega)
     ...(Object.hasOwn(spec, 'zRing') ? { zRing: hasZRing(now) } : {}),
@@ -2036,8 +2041,21 @@ export const oneOfsOwned = state => {
 
 export const ownsExpShare = state => (state.bag?.[EXP_SHARE] ?? 0) > 0 || heldIds(state).includes(EXP_SHARE);
 
+/**
+ * The gimmicks the player's held Mega Stones and Z-Crystals open (myHeldGimmicks), and the team with their holders marked (engine/initial-state.mjs heldGimmick).
+ * Only with the key item: a Pokémon whose Mega Evolution is open cannot Terastallize. Champions needs no Key Stone.
+ */
+function heldOf(dex, team, state, rule, champions) {
+  const keyed = gimmick => (gimmick === 'mega' ? champions || hasKeyStone(state) : hasZRing(state));
+  const list = heldGimmicksOf(dex, team.map(member => member.set), rule).filter(keyed);
+  return { list, team: team.map(member => {
+    const held = usableHeldGimmick(dex, member.set, rule);
+    return held && list.includes(held) ? { ...member, heldGimmick: held } : member;
+  }) };
+}
+
 export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, player, expShare, eraGimmicks, expRate = DEFAULT_EXP_RATE, status = null, effectItems = true, foeGimmicks = 'pokerogue',
-  myGimmicks = null, earlierRegion = null, blockFirst = false, safariZone = false } = {}) {
+  myGimmicks = null, myHeldGimmicks = false, earlierRegion = null, blockFirst = false, safariZone = false } = {}) {
   if (!hatchedParty(state).length) fail('noParty');
   if (!hatchedParty(state).some(m => m.hp !== 0)) fail('allFainted');
   const { sim } = ctx;
@@ -2091,6 +2109,9 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
     gen: ctx.formGen ?? null, rows, rule: rowRule, bossDynamax });
   const here = dynamaxHere(battle, region, { bossOnly: bossDynamax });
   const mine = rows ? gimmicksFor(myGimmicks, { rule: rowRule, region, dynamax: here }) : null;
+  // A held Mega Stone or Z-Crystal opens its gimmick for its holder alone, whatever the row says, as a Trainer's does (heldGimmick011).
+  // The list keeps those the row allows too: a raid makes the row's list again, for Galar. With the row on it is there even empty, for the next battle (nextStageSpec)
+  const held = rows && myHeldGimmicks && rules.myHeldGimmick013 ? heldOf(sim.Dex, p1, state, rowRule, champions) : null;
   if (written) {
     const mark = (team, sets, trainer, boss, dynamax) => trainerGimmicks(sim.Dex, team, sets, foeGimmicks, {
       trainer: { ...battle, ...trainer }, strong: boss, region, rule: rowRule, dynamax, seed, levelUp: ctx.levelUp,
@@ -2128,7 +2149,7 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
     ...(seed ? { seed: [...seed] } : {}),
     formatid: format,
     ...(pointsRule ? { hiddenEffort: true } : {}), // engine/exp.mjs - EVs still rise, in hiding, in a Champions battle
-    p1: { name: ctx.playerName || PLAYER_NAME, team: p1,
+    p1: { name: ctx.playerName || PLAYER_NAME, team: held ? held.team : p1,
 
       ...(player ? { trainerSprite: player.gender } : {}), ...(player?.silhouette ? { trainerSilhouette: true } : {}) },
     p2: { name: battle.name || say(ctx.lang, battle.wild ? 'spec.wild' : 'spec.foe'), team: p2,
@@ -2170,7 +2191,9 @@ export function toEngineSpec(state, battle, ctx, { seed, formatid, picture, play
     dynamaxHere: here,
 
     ...(written ? { writtenGimmick012: true } : {}),
-    ...(rows ? { gimmicksOpen: open, myGimmicks: mine, ...(champions && mine.includes('mega') ? { megaFree: true } : {}) } : {}),
+    // myGimmicks stays the row's list (the player's forms follow it, engine/core.mjs openFor); myHeldGimmicks sits beside it (director/steps-mega.js specGimmicks)
+    ...(rows ? { gimmicksOpen: open, myGimmicks: mine, ...(held ? { myHeldGimmicks: held.list } : {}),
+      ...(champions && (mine.includes('mega') || held?.list.includes('mega')) ? { megaFree: true } : {}) } : {}),
     writtenForms: true,
     ...(ctx.formGen ? { formGen: ctx.formGen } : {}),
 

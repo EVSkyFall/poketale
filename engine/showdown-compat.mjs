@@ -255,10 +255,11 @@ export function guardTrainerGimmicks(battle) {
 		['canUltraBurst', 'ultra'], ['canTerastallize', 'tera']]) {
 		const original = actions[name];
 		if (!original) continue;
+		// blocked carried over: openHeld still opens a held Mega Stone of a Pokémon with no Trainer marks (the player's) under this guard
 		actions[name] = Object.assign(function (pokemon, ...args) {
 			return pokemon.m.trainerGimmicks && !pokemon.m.trainerGimmicks.includes(kind)
 				? (kind === 'z' ? undefined : null) : original.call(this, pokemon, ...args);
-		}, { trainerGimmicks: true });
+		}, { trainerGimmicks: true, ...(original.blocked ? { blocked: true } : {}) });
 	}
 	const getZMove = actions.getZMove;
 	actions.getZMove = function (move, pokemon, skipChecks) {

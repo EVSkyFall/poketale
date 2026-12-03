@@ -79,6 +79,32 @@ export function heldGimmick(dex, set, rule = null) {
   return gimmick && engineHas(rule, gimmick) ? gimmick : null;
 }
 
+/** The gimmick of a held Mega Stone or Z-Crystal that its holder can use (not Rayquaza's Mega Evolution, which needs no stone), or null */
+export function usableHeldGimmick(dex, set, rule = null) {
+  const held = heldGimmick(dex, set, rule);
+  if (held === 'mega') return megaFits(dex, set) ? held : null;
+  // The battle's move types (Charm is Normal before generation 6; Champions has its own)
+  const battleDex = rule === 'champions' ? dex.mod('champions') : Number.isInteger(rule) && rule < DEFAULT_GEN ? dex.mod(`gen${rule}`) : dex;
+  return held === 'z' && zReady(battleDex, set) ? held : null;
+}
+
+// A stone made for the holder (as megaReady reads it), or for a form it takes in battle with its ability (Zygardite: Zygarde-Complete, by Power Construct)
+function megaFits(dex, set) {
+  const item = dex.items.get(set.item);
+  if (stonesOf(dex, set).some(stone => stone.id === item.id)) return true;
+  const written = dex.species.get(set.species);
+  // A set with no ability gets the first one in battle (engine/mon.mjs completeSet)
+  const ability = toID(set.ability || written.abilities?.[0]);
+  return usable(item) && Object.keys(item.megaStone).some(stoneFor => {
+    if (!written.isMega && stoneFor === written.name) return true;
+    const form = dex.species.get(stoneFor);
+    return [form.battleOnly ?? []].flat().includes(written.name) && (!form.requiredAbility || toID(form.requiredAbility) === ability);
+  });
+}
+
+/** The gimmicks these sets' held items let them use, with Ultra Burst beside Z-Moves as the rows have it */
+export const heldGimmicksOf = (dex, sets, rule = null) => withUltra([...new Set(sets.map(set => usableHeldGimmick(dex, set, rule)).filter(Boolean))]);
+
 function seeded(seed, uid, n) {
   return seededIndex(`${seed ?? ''}|${uid}`, n);
 }
